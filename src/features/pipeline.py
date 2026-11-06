@@ -3,6 +3,7 @@
 import polars as pl
 from src.features.stationarity import StationarityTransformer
 from src.features.technical import QuantitativeFeatures
+from src.features.regime_hmm import MarketRegimeHMM
 from src.utils.logger import logger
 
 
@@ -43,6 +44,7 @@ class FeaturePipeline:
         # 1. Stationarity: Log returns & Rolling Z-Score
         df = StationarityTransformer.log_returns(df, price_col="close", output_col="log_return")
         df = StationarityTransformer.rolling_z_score(df, value_col="close", window=self.rolling_window, output_col="rolling_z_close")
+        df = MarketRegimeHMM().add_regime(df, return_col="log_return", output_col="regime")
 
         # 2. Stationarity: Fractional Differentiation FFD
         df = StationarityTransformer.transform_fractional_diff(
