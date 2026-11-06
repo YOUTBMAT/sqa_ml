@@ -46,6 +46,96 @@ class FeaturePipeline:
         df = StationarityTransformer.rolling_z_score(df, value_col="close", window=self.rolling_window, output_col="rolling_z_close")
         df = MarketRegimeHMM().add_regime(df, return_col="log_return", output_col="regime")
 
+        aggression_feature_cols: list[str] = []
+        if "taker_buy_base_volume" in df.columns:
+            if df["taker_buy_base_volume"].null_count() < len(df):
+                epsilon = 1e-12
+                df = df.with_columns(
+                    [
+                        pl.when(pl.col("volume") > 0)
+                        .then(
+                            pl.col("taker_buy_base_volume").cast(pl.Float64)
+                            / (pl.col("volume").cast(pl.Float64) + epsilon)
+                        )
+                        .otherwise(None)
+                        .clip(0.0, 1.0)
+                        .alias("taker_buy_ratio"),
+                        pl.when(pl.col("volume") > 0)
+                        .then(
+                            (
+                                pl.col("volume").cast(pl.Float64)
+                                - pl.col("taker_buy_base_volume").cast(pl.Float64)
+                            )
+                            / (pl.col("volume").cast(pl.Float64) + epsilon)
+                        )
+                        .otherwise(None)
+                        .clip(0.0, 1.0)
+                        .alias("taker_sell_ratio"),
+                        pl.when(pl.col("volume") > 0)
+                        .then(
+                            (
+                                2.0 * pl.col("taker_buy_base_volume").cast(pl.Float64)
+                                - pl.col("volume").cast(pl.Float64)
+                            )
+                            / (pl.col("volume").cast(pl.Float64) + epsilon)
+                        )
+                        .otherwise(None)
+                        .clip(-1.0, 1.0)
+                        .alias("aggression_delta_normalized"),
+                    ]
+                )
+                for window in (5, 20, 50):
+                    df = df.with_columns(
+                        [
+                            pl.col("taker_buy_ratio")
+                            .rolling_mean(window_size=window)
+                            .alias(f"taker_buy_ratio_mean_{window}"),
+                            pl.col("taker_buy_ratio")
+                            .rolling_std(window_size=window, min_samples=2)
+                            .alias(f"taker_buy_ratio_std_{window}"),
+                            pl.col("aggression_delta_normalized")
+                            .rolling_mean(window_size=window)
+                            .alias(f"aggression_delta_mean_{window}"),
+                            pl.col("aggression_delta_normalized")
+                            .rolling_std(window_size=window, min_samples=2)
+                            .alias(f"aggression_delta_std_{window}"),
+                        ]
+                    )
+                df = df.with_columns(
+                    [
+                        (
+                            pl.col("aggression_delta_mean_5")
+                            - pl.col("aggression_delta_mean_20")
+                        ).alias("aggression_delta_momentum_5"),
+                        (
+                            pl.col("aggression_delta_mean_20")
+                            - pl.col("aggression_delta_mean_50")
+                        ).alias("aggression_delta_momentum_20"),
+                    ]
+                )
+                aggression_feature_cols = [
+                    "taker_buy_ratio",
+                    "taker_sell_ratio",
+                    "aggression_delta_normalized",
+                    *[
+                        f"{base}_{stat}_{window}"
+                        for base, stat in (
+                            ("taker_buy_ratio", "mean"),
+                            ("taker_buy_ratio", "std"),
+                            ("aggression_delta", "mean"),
+                            ("aggression_delta", "std"),
+                        )
+                        for window in (5, 20, 50)
+                    ],
+                    "aggression_delta_momentum_5",
+                    "aggression_delta_momentum_20",
+                ]
+            else:
+                logger.warning(
+                    "Taker volume columns are present but contain only nulls; "
+                    "aggression features were skipped."
+                )
+
         # 2. Stationarity: Fractional Differentiation FFD
         df = StationarityTransformer.transform_fractional_diff(
             df, value_col="close", d=self.d_fractional, output_col="frac_diff_close"
@@ -86,6 +176,7 @@ class FeaturePipeline:
             "volume_weighted_price_deviation_24",
             "return_skew_30",
             "return_kurtosis_30",
+            *aggression_feature_cols,
         ]
         df = df.with_columns(
             [
@@ -101,7 +192,13 @@ class FeaturePipeline:
         # legitimate for providers that do not publish transaction counts.
         numeric_output_cols = [
             name for name, dtype in df.schema.items()
-            if dtype.is_numeric() and name != "trades_count"
+            if dtype.is_numeric()
+            and name not in {
+                "trades_count",
+                "quote_volume",
+                "taker_buy_base_volume",
+                "taker_buy_quote_volume",
+            }
         ]
         if numeric_output_cols:
             df = df.filter(

@@ -29,7 +29,8 @@ def fetch_candles_from_db(
         raise ValueError("chunk_size must be positive.")
     
     query_str = """
-        SELECT timestamp, symbol, asset_class, timeframe, open, high, low, close, volume, trades_count
+        SELECT timestamp, symbol, asset_class, timeframe, open, high, low, close, volume,
+               trades_count, quote_volume, taker_buy_base_volume, taker_buy_quote_volume
         FROM ohlcv_candles
         WHERE symbol = :symbol AND timeframe = :timeframe
     """

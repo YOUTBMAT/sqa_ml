@@ -33,6 +33,9 @@ class OhlcvCandle(Base):
     close: Mapped[float] = mapped_column(Numeric(precision=18, scale=8), nullable=False)
     volume: Mapped[float] = mapped_column(Numeric(precision=24, scale=8), nullable=False)
     trades_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quote_volume: Mapped[float | None] = mapped_column(Numeric(precision=24, scale=8), nullable=True)
+    taker_buy_base_volume: Mapped[float | None] = mapped_column(Numeric(precision=24, scale=8), nullable=True)
+    taker_buy_quote_volume: Mapped[float | None] = mapped_column(Numeric(precision=24, scale=8), nullable=True)
 
     __table_args__ = (
         CheckConstraint("asset_class IN ('CRYPTO', 'STOCK')", name="check_asset_class"),

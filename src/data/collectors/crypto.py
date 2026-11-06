@@ -29,6 +29,7 @@ class CryptoCollector(BaseCollector):
         self.exchange_id = exchange_id
         self.public_only = public_only
         self.sandbox = False if public_only else sandbox
+        self.default_type = default_type
         exchange_class = getattr(ccxt_async, exchange_id)
         self.exchange = exchange_class(
             {
@@ -88,8 +89,95 @@ class CryptoCollector(BaseCollector):
         reraise=True,
     )
     async def _fetch_ohlcv_page(self, symbol: str, timeframe: str, since: int) -> list:
-        """Fetch a single page of OHLCV candles with retry backoff."""
-        return await self.exchange.fetch_ohlcv(symbol, timeframe=timeframe, since=since, limit=1000)
+        """Fetch raw Binance klines, preserving taker-volume fields."""
+        interval = timeframe
+        endpoint_name = (
+            "fapiPublicGetKlines"
+            if self.default_type in {"future", "futures"}
+            else "publicGetKlines"
+        )
+        endpoint = getattr(self.exchange, endpoint_name, None)
+        if endpoint is None:
+            raise RuntimeError(
+                f"CCXT exchange does not expose Binance raw kline endpoint {endpoint_name}."
+            )
+        params = {
+            "symbol": symbol.replace("/", "").upper(),
+            "interval": interval,
+            "startTime": since,
+            "limit": 1000,
+        }
+        return await endpoint(params)
+
+    @staticmethod
+    def _klines_to_dataframe(
+        candles: list[list], symbol: str, timeframe: str
+    ) -> pl.DataFrame:
+        """Convert raw Binance 12-field klines while preserving optional fields."""
+        rows = []
+        for candle in candles:
+            row = list(candle)
+            rows.append(
+                {
+                    "timestamp_ms": row[0],
+                    "open": row[1],
+                    "high": row[2],
+                    "low": row[3],
+                    "close": row[4],
+                    "volume": row[5],
+                    "quote_volume": row[7] if len(row) > 7 else None,
+                    "trades_count": int(row[8]) if len(row) > 8 and row[8] is not None else None,
+                    "taker_buy_base_volume": row[9] if len(row) > 9 else None,
+                    "taker_buy_quote_volume": row[10] if len(row) > 10 else None,
+                }
+            )
+
+        return (
+            pl.DataFrame(rows)
+            .with_columns(
+                [
+                    pl.col(column).cast(pl.Float64)
+                    for column in (
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "quote_volume",
+                        "taker_buy_base_volume",
+                        "taker_buy_quote_volume",
+                    )
+                ]
+                + [pl.col("trades_count").cast(pl.Int64)]
+            )
+            .with_columns(
+                [
+                    pl.from_epoch("timestamp_ms", time_unit="ms")
+                    .dt.replace_time_zone("UTC")
+                    .alias("timestamp"),
+                    pl.lit(symbol).alias("symbol"),
+                    pl.lit("CRYPTO").alias("asset_class"),
+                    pl.lit(timeframe).alias("timeframe"),
+                ]
+            )
+            .select(
+                [
+                    "timestamp",
+                    "symbol",
+                    "asset_class",
+                    "timeframe",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "trades_count",
+                    "quote_volume",
+                    "taker_buy_base_volume",
+                    "taker_buy_quote_volume",
+                ]
+            )
+        )
 
     async def fetch_ohlcv_historical(
         self, symbol: str, timeframe: str, start_time: datetime, end_time: datetime
@@ -99,7 +187,7 @@ class CryptoCollector(BaseCollector):
         
         since_ms = int(start_time.timestamp() * 1000)
         end_ms = int(end_time.timestamp() * 1000)
-        all_candles = []
+        all_candles: list[list] = []
 
         try:
             while since_ms < end_ms:
@@ -140,38 +228,13 @@ class CryptoCollector(BaseCollector):
                     "close": pl.Float64,
                     "volume": pl.Float64,
                     "trades_count": pl.Int64,
+                    "quote_volume": pl.Float64,
+                    "taker_buy_base_volume": pl.Float64,
+                    "taker_buy_quote_volume": pl.Float64,
                 }
             )
 
-        # Convert to Polars DataFrame
-        df = pl.DataFrame(
-            all_candles,
-            schema=["timestamp_ms", "open", "high", "low", "close", "volume"],
-            orient="row",
-        )
-
-        df = df.with_columns(
-            [
-                pl.from_epoch("timestamp_ms", time_unit="ms").dt.replace_time_zone("UTC").alias("timestamp"),
-                pl.lit(symbol).alias("symbol"),
-                pl.lit("CRYPTO").alias("asset_class"),
-                pl.lit(timeframe).alias("timeframe"),
-                pl.lit(None, dtype=pl.Int64).alias("trades_count"),
-            ]
-        ).select(
-            [
-                "timestamp",
-                "symbol",
-                "asset_class",
-                "timeframe",
-                "open",
-                "high",
-                "low",
-                "close",
-                "volume",
-                "trades_count",
-            ]
-        )
+        df = self._klines_to_dataframe(all_candles, symbol, timeframe)
 
         logger.success(f"Fetched {len(df)} candles for {symbol}")
         return df

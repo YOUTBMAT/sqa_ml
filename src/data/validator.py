@@ -41,6 +41,22 @@ class DataValidator:
             & (pl.col("low") <= pl.col("open"))
             & (pl.col("low") <= pl.col("close"))
         )
+        if "taker_buy_base_volume" in df.columns:
+            df = df.filter(
+                pl.col("taker_buy_base_volume").is_null()
+                | (
+                    (pl.col("taker_buy_base_volume") >= 0)
+                    & (pl.col("taker_buy_base_volume") <= pl.col("volume"))
+                )
+            )
+        if "taker_buy_quote_volume" in df.columns and "quote_volume" in df.columns:
+            df = df.filter(
+                pl.col("taker_buy_quote_volume").is_null()
+                | (
+                    (pl.col("taker_buy_quote_volume") >= 0)
+                    & (pl.col("taker_buy_quote_volume") <= pl.col("quote_volume"))
+                )
+            )
 
         # 3. Normalize naive timestamps as UTC and convert aware timestamps to UTC.
         timestamp_dtype = df.schema["timestamp"]

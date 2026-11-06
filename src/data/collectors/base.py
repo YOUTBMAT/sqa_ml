@@ -15,7 +15,8 @@ class BaseCollector(ABC):
         """Fetch historical OHLCV candles between start_time and end_time.
 
         Returns a Polars DataFrame with columns:
-        [timestamp, symbol, asset_class, timeframe, open, high, low, close, volume, trades_count]
+        [timestamp, symbol, asset_class, timeframe, open, high, low, close, volume,
+         trades_count, quote_volume, taker_buy_base_volume, taker_buy_quote_volume]
         """
         pass
 

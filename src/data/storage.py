@@ -64,6 +64,9 @@ class DataStorage:
                             "close": stmt.excluded.close,
                             "volume": stmt.excluded.volume,
                             "trades_count": stmt.excluded.trades_count,
+                            "quote_volume": stmt.excluded.quote_volume,
+                            "taker_buy_base_volume": stmt.excluded.taker_buy_base_volume,
+                            "taker_buy_quote_volume": stmt.excluded.taker_buy_quote_volume,
                         },
                     )
                     session.execute(upsert_stmt)
