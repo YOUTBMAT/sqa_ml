@@ -36,9 +36,15 @@ class Settings(BaseSettings):
     TELEGRAM_CHAT_ID: str = ""
 
     SYMBOLS: list[str] = ["ETH/USDT"]
+    DEFAULT_TIMEFRAME: str = "5m"
     PROB_THRESHOLD: float = 0.62
     PT_SL_RATIO: list[float] = [1.5, 1.0]
+    TBM_NUM_BARS: int = 36
+    TBM_VOLATILITY_WINDOW: int = 60
+    EVENT_FILTER_WINDOW: int = 60
+    EVENT_FILTER_Z_THRESHOLD: float = 1.5
     MAX_HOLD_HOURS: int = 24
+    PPO_STOP_LOSS_PCT: float = Field(0.02, gt=0.0, lt=1.0)
     ATR_PERIOD: int = 14
     MODEL_FEATURES: list[str] = [
         "vol_parkinson_pct",
@@ -49,6 +55,8 @@ class Settings(BaseSettings):
         "vol_ratio_6_24",
         "vol_parkinson",
         "rsi_adaptive",
+        "rsi_14",
+        "bb_percent_b",
         "vwap_lower_2_dist",
         "adx_14",
         "roc_3",
@@ -65,6 +73,19 @@ class Settings(BaseSettings):
         "volume_weighted_price_deviation_24",
         "return_skew_30",
         "return_kurtosis_30",
+        "taker_buy_ratio_lag_1",
+        "taker_buy_ratio_lag_2",
+        "taker_sell_ratio_lag_1",
+        "taker_sell_ratio_lag_2",
+        "aggression_delta_normalized_lag_1",
+        "aggression_delta_normalized_lag_2",
+        "taker_buy_ratio_sma_3",
+        "taker_buy_ratio_sma_5",
+        "taker_sell_ratio_sma_3",
+        "taker_sell_ratio_sma_5",
+        "aggression_delta_normalized_sma_3",
+        "aggression_delta_normalized_sma_5",
+        "aggression_delta_normalized_delta",
     ]
     MODEL_PARAMS: dict = {
         "max_depth": 3,

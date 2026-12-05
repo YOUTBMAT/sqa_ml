@@ -11,5 +11,18 @@
   "rsi_adaptive",
   "keltner_lower_dist",
   "vol_parkinson",
-  "vwap_lower_2_dist"
+  "vwap_lower_2_dist",
+  "taker_buy_ratio_lag_1",
+  "taker_buy_ratio_lag_2",
+  "taker_sell_ratio_lag_1",
+  "taker_sell_ratio_lag_2",
+  "aggression_delta_normalized_lag_1",
+  "aggression_delta_normalized_lag_2",
+  "taker_buy_ratio_sma_3",
+  "taker_buy_ratio_sma_5",
+  "taker_sell_ratio_sma_3",
+  "taker_sell_ratio_sma_5",
+  "aggression_delta_normalized_sma_3",
+  "aggression_delta_normalized_sma_5",
+  "aggression_delta_normalized_delta"
 ]

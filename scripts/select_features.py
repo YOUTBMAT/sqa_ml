@@ -34,7 +34,7 @@ def selection_period(data: pd.DataFrame, holdout_fraction: float) -> pd.DataFram
 def main() -> None:
     parser = argparse.ArgumentParser(description="Purged walk-forward MDA feature selection")
     parser.add_argument("--symbol", type=str, default="ETH/USDT")
-    parser.add_argument("--timeframe", type=str, default="1h")
+    parser.add_argument("--timeframe", type=str, default="5m")
     parser.add_argument("--n-splits", type=int, default=5)
     parser.add_argument("--embargo", type=float, default=0.01)
     parser.add_argument("--seed", type=int, default=42)

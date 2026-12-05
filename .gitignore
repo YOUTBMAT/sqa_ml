@@ -25,6 +25,7 @@ models/saved/*.joblib
 models/saved/*.pkl
 models/saved/*_lock.json
 models/saved/*_running.lock
+models/ppo_exit_agent.zip
 
 # Logs e Arquivos de Sistema
 *.log

@@ -105,6 +105,45 @@ class QuantitativeFeatures:
         return df.with_columns(rsi_base.alias(output_col))
 
     @staticmethod
+    def rsi(df: pl.DataFrame, period: int = 14, output_col: str = "rsi_14") -> pl.DataFrame:
+        """Calculate the standard rolling RSI available at each candle close."""
+        if period < 2:
+            raise ValueError("RSI period must be at least 2.")
+        close = pl.col("close").cast(pl.Float64)
+        change = close - close.shift(1)
+        gain = pl.when(change > 0).then(change).otherwise(0.0)
+        loss = pl.when(change < 0).then(-change).otherwise(0.0)
+        average_gain = gain.rolling_mean(window_size=period)
+        average_loss = loss.rolling_mean(window_size=period)
+        relative_strength = average_gain / (average_loss + 1e-8)
+        return df.with_columns(
+            (100.0 - 100.0 / (1.0 + relative_strength))
+            .clip(0.0, 100.0)
+            .alias(output_col)
+        )
+
+    @staticmethod
+    def bollinger_percent_b(
+        df: pl.DataFrame,
+        window: int = 20,
+        num_std: float = 2.0,
+        output_col: str = "bb_percent_b",
+    ) -> pl.DataFrame:
+        """Calculate close location within causal Bollinger Bands."""
+        if window < 2 or num_std <= 0:
+            raise ValueError("Bollinger window must be >= 2 and num_std must be positive.")
+        close = pl.col("close").cast(pl.Float64)
+        middle = close.rolling_mean(window_size=window)
+        deviation = close.rolling_std(window_size=window)
+        lower = middle - num_std * deviation
+        width = 2.0 * num_std * deviation
+        return df.with_columns(
+            ((close - lower) / (width + 1e-8))
+            .clip(-10.0, 10.0)
+            .alias(output_col)
+        )
+
+    @staticmethod
     def adx(df: pl.DataFrame, period: int = 14, output_col: str = "adx_14") -> pl.DataFrame:
         """Calculate Average Directional Index (ADX)."""
         logger.info(f"Calculating ADX with period={period}...")

@@ -101,6 +101,27 @@ class FeaturePipeline:
                             .alias(f"aggression_delta_std_{window}"),
                         ]
                     )
+                aggression_lag_cols = [
+                    pl.col(metric).shift(lag).alias(f"{metric}_lag_{lag}")
+                    for metric in (
+                        "taker_buy_ratio",
+                        "taker_sell_ratio",
+                        "aggression_delta_normalized",
+                    )
+                    for lag in (1, 2)
+                ]
+                aggression_roll_cols = [
+                    pl.col(metric)
+                    .rolling_mean(window_size=window)
+                    .alias(f"{metric}_sma_{window}")
+                    for metric in (
+                        "taker_buy_ratio",
+                        "taker_sell_ratio",
+                        "aggression_delta_normalized",
+                    )
+                    for window in (3, 5)
+                ]
+                df = df.with_columns(aggression_lag_cols + aggression_roll_cols)
                 df = df.with_columns(
                     [
                         (
@@ -111,6 +132,10 @@ class FeaturePipeline:
                             pl.col("aggression_delta_mean_20")
                             - pl.col("aggression_delta_mean_50")
                         ).alias("aggression_delta_momentum_20"),
+                        (
+                            pl.col("aggression_delta_normalized")
+                            - pl.col("aggression_delta_normalized_lag_1")
+                        ).alias("aggression_delta_normalized_delta"),
                     ]
                 )
                 aggression_feature_cols = [
@@ -129,6 +154,25 @@ class FeaturePipeline:
                     ],
                     "aggression_delta_momentum_5",
                     "aggression_delta_momentum_20",
+                    *[
+                        f"{metric}_lag_{lag}"
+                        for metric in (
+                            "taker_buy_ratio",
+                            "taker_sell_ratio",
+                            "aggression_delta_normalized",
+                        )
+                        for lag in (1, 2)
+                    ],
+                    *[
+                        f"{metric}_sma_{window}"
+                        for metric in (
+                            "taker_buy_ratio",
+                            "taker_sell_ratio",
+                            "aggression_delta_normalized",
+                        )
+                        for window in (3, 5)
+                    ],
+                    "aggression_delta_normalized_delta",
                 ]
             else:
                 logger.warning(
@@ -155,7 +199,9 @@ class FeaturePipeline:
         df = QuantitativeFeatures.hurst_exponent(df, window=100, price_col="close", output_col="hurst_100")
 
         # 6. Technical: Adaptive RSI
+        df = QuantitativeFeatures.rsi(df, period=14, output_col="rsi_14")
         df = QuantitativeFeatures.adaptive_rsi(df, base_period=14, vol_window=self.rolling_window, output_col="rsi_adaptive")
+        df = QuantitativeFeatures.bollinger_percent_b(df, window=20, num_std=2.0, output_col="bb_percent_b")
 
         # 7. Technical: Stationary Alpha Features
         df = QuantitativeFeatures.stationary_alpha_features(df)
@@ -176,6 +222,8 @@ class FeaturePipeline:
             "volume_weighted_price_deviation_24",
             "return_skew_30",
             "return_kurtosis_30",
+            "rsi_14",
+            "bb_percent_b",
             *aggression_feature_cols,
         ]
         df = df.with_columns(
@@ -230,6 +278,8 @@ class FeaturePipeline:
             "ema_200_dist",
             "hurst_100",
             "rsi_adaptive",
+            "rsi_14",
+            "bb_percent_b",
             "vol_ratio_6_24",
             "volume_momentum_24",
             "volume_price_trend",

@@ -13,7 +13,7 @@ from config.settings import settings
 from src.data.collectors.crypto import CryptoCollector
 from src.features.pipeline import FeaturePipeline
 from src.features.storage import FeatureStorage
-from src.labeling.barriers import atr, timeframe_to_seconds
+from src.labeling.barriers import atr, bars_to_hours, timeframe_to_seconds
 from src.models.storage import ModelStorage
 from src.risk.portfolio import PortfolioManager
 from src.execution.engine import ExecutionEngine
@@ -38,7 +38,7 @@ class BotRunner:
     def __init__(
         self,
         symbols: list[str],
-        timeframe: str = "1h",
+        timeframe: str = settings.DEFAULT_TIMEFRAME,
         mode: str = "PAPER",
         poll_interval_seconds: int = 60,
         buy_threshold: float = settings.PROB_THRESHOLD,
@@ -226,7 +226,6 @@ class BotRunner:
         from src.labeling.triple_barrier import TripleBarrierLabeler
         primary_signals = TripleBarrierLabeler.get_primary_signal(pdf_features)
         latest_signal = primary_signals.iloc[-1]
-
         probs = model.predict_proba(df_features, feature_cols=feature_cols)
         latest_prob = probs[-1]  # Probabilities for [Class 0 (Fail), Class 1 (Success)]
         p_y1 = latest_prob[1]
@@ -286,7 +285,13 @@ class BotRunner:
                     stop_loss=sl,
                     take_profit=tp,
                     entry_bar_ts=latest_candle_ts,
-                    expires_at=latest_candle_ts + timedelta(hours=settings.MAX_HOLD_HOURS),
+                    expires_at=latest_candle_ts + timedelta(
+                        hours=(
+                            bars_to_hours(settings.TBM_NUM_BARS, self.timeframe)
+                            if self.timeframe == settings.DEFAULT_TIMEFRAME
+                            else settings.MAX_HOLD_HOURS
+                        )
+                    ),
                     atr_value=atr_value,
                 )
                 self.circuit_breaker_notified = False

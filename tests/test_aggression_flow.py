@@ -66,6 +66,14 @@ def test_aggression_features_match_definition_and_are_rolling() -> None:
     )
     assert row["aggression_delta_mean_5"] is not None
     assert row["aggression_delta_std_20"] is not None
+    assert row["taker_buy_ratio_lag_1"] is not None
+    assert row["taker_buy_ratio_lag_2"] is not None
+    assert row["aggression_delta_normalized_sma_3"] is not None
+    np.testing.assert_allclose(
+        row["aggression_delta_normalized_delta"],
+        row["aggression_delta_normalized"] - row["aggression_delta_normalized_lag_1"],
+        rtol=1e-6,
+    )
 
 
 def test_aggression_features_do_not_use_future_rows() -> None:

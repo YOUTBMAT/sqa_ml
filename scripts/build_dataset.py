@@ -20,8 +20,8 @@ def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="1h",
-        help="Candle timeframe (e.g., 1h, 1d)",
+        default="5m",
+        help="Candle timeframe (e.g., 5m, 1h, 1d)",
     )
     parser.add_argument(
         "--pt-sl",
@@ -33,8 +33,8 @@ def main() -> None:
     parser.add_argument(
         "--num-bars",
         type=int,
-        default=24,
-        help="Number of bars for vertical barrier expiration",
+        default=36,
+        help="Number of candles for the vertical barrier expiration",
     )
 
     args = parser.parse_args()

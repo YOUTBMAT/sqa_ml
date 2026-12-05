@@ -381,7 +381,9 @@ class PaperTrader:
         entry_bar_ts = pos.get("entry_bar_ts") or (
             pos["timestamp"].replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
         )
-        expires_at = pos.get("expires_at") or entry_bar_ts + timedelta(hours=settings.MAX_HOLD_HOURS)
+        expires_at = pos.get("expires_at") or entry_bar_ts + timedelta(
+            hours=settings.MAX_HOLD_HOURS
+        )
         reasons = {"sl": "stop_loss", "tp": "take_profit"}
 
         for bar in bars:

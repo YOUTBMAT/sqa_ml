@@ -1,4 +1,4 @@
-"""LightGBM quantitative machine learning model trainer with sample weights support and binary meta-labeling."""
+"""LightGBM trainer with causal triple-barrier binary success labeling."""
 
 import json
 import numpy as np
@@ -26,6 +26,8 @@ class QuantModelTrainer:
         subsample: float | None = None,
         colsample_bytree: float | None = None,
         random_state: int = 42,
+        optuna_n_trials: int = 50,
+        optuna_splits: int = 3,
     ) -> None:
         params = settings.MODEL_PARAMS.copy()
         if max_depth is not None:
@@ -50,6 +52,143 @@ class QuantModelTrainer:
             **params,
         )
         self.feature_cols: list[str] = []
+        self.random_state = random_state
+        self.optuna_n_trials = optuna_n_trials
+        self.optuna_splits = optuna_splits
+
+    @staticmethod
+    def _normalized_weights(pdf: pd.DataFrame, weight_col: str) -> np.ndarray:
+        """Return finite weights normalized within the supplied training fold."""
+        weights = pdf[weight_col].astype(float).fillna(0.0)
+        mean = float(weights.mean())
+        if not np.isfinite(mean) or mean <= 0:
+            return np.ones(len(pdf), dtype=float)
+        return (weights / mean).to_numpy()
+
+    @staticmethod
+    def _profit_factor_objective_score(
+        returns: np.ndarray, probabilities: np.ndarray, threshold: float = 0.5
+    ) -> float:
+        """Score validation predictions using the same return-based edge as the safety gate."""
+        active = np.isfinite(probabilities) & (probabilities >= threshold) & np.isfinite(returns)
+        selected_returns = returns[active]
+        if len(selected_returns) == 0:
+            return -1.0
+        gross_profit = float(selected_returns[selected_returns > 0].sum())
+        gross_loss = float(-selected_returns[selected_returns < 0].sum())
+        profit_factor = (
+            gross_profit / gross_loss
+            if gross_loss > 0
+            else (float("inf") if gross_profit > 0 else 0.0)
+        )
+        bounded_pf = min(profit_factor, 10.0) if np.isfinite(profit_factor) else 10.0
+        win_rate = float((selected_returns > 0).mean())
+        trade_factor = min(1.0, len(selected_returns) / 20.0)
+        return float((0.7 * (bounded_pf / 10.0) + 0.3 * win_rate) * trade_factor)
+
+    def optimize_hyperparameters(
+        self,
+        df: pl.DataFrame,
+        feature_cols: list[str],
+        target_col: str = "target_label",
+        weight_col: str = "sample_weight",
+        n_splits: int | None = None,
+    ) -> dict[str, float | int]:
+        """Tune LightGBM only on nested temporal folds of the supplied training data."""
+        if self.optuna_n_trials <= 0 or "target_return" not in df.columns:
+            return {}
+
+        try:
+            import optuna
+        except ImportError:
+            logger.warning("Optuna is not installed; using configured LightGBM parameters.")
+            return {}
+
+        from src.validation.cross_validation import PurgedGroupTimeSeriesSplit
+
+        required = list(dict.fromkeys(feature_cols + [target_col, "target_return"]))
+        optional = [weight_col, "timestamp", "t1"]
+        columns = [column for column in required + optional if column in df.columns]
+        pdf = df.select(columns).to_pandas().dropna(subset=required)
+        if len(pdf) < 20 or pdf[target_col].nunique() < 2:
+            return {}
+        if "timestamp" not in pdf.columns:
+            logger.warning("Optuna requires an explicit timestamp column; skipping optimization.")
+            return {}
+
+        split_count = n_splits or self.optuna_splits
+        if len(pdf) < split_count * 2:
+            return {}
+        splitter = PurgedGroupTimeSeriesSplit(n_splits=split_count, pct_embargo=0.01)
+        inner_folds = [
+            (train_idx, validation_idx)
+            for train_idx, validation_idx in splitter.split(pdf)
+            if len(train_idx) > 0 and len(validation_idx) > 0
+        ]
+        if not inner_folds:
+            return {}
+
+        base_params = settings.MODEL_PARAMS.copy()
+        base_params.pop("colsample_bytree", None)
+        base_params["n_estimators"] = int(self.model.get_params()["n_estimators"])
+
+        def objective(trial: "optuna.Trial") -> float:
+            params = {
+                **base_params,
+                "learning_rate": trial.suggest_float("learning_rate", 0.005, 0.15, log=True),
+                "num_leaves": trial.suggest_int("num_leaves", 4, 63),
+                "max_depth": trial.suggest_int("max_depth", 3, 7),
+                "colsample_bytree": trial.suggest_float("feature_fraction", 0.5, 1.0),
+                "min_child_samples": trial.suggest_int("min_data_in_leaf", 10, 40),
+                "lambda_l1": trial.suggest_float("lambda_l1", 1e-3, 10.0, log=True),
+                "lambda_l2": trial.suggest_float("lambda_l2", 1e-3, 10.0, log=True),
+            }
+            scores: list[float] = []
+            for train_idx, validation_idx in inner_folds:
+                train_pdf = pdf.iloc[train_idx]
+                validation_pdf = pdf.iloc[validation_idx]
+                if train_pdf[target_col].nunique() < 2:
+                    continue
+                model = LGBMClassifier(
+                    objective="binary",
+                    metric="binary_logloss",
+                    random_state=self.random_state,
+                    verbose=-1,
+                    **params,
+                )
+                fit_kwargs = {}
+                if weight_col in train_pdf.columns:
+                    fit_kwargs["sample_weight"] = self._normalized_weights(train_pdf, weight_col)
+                model.fit(train_pdf[feature_cols], train_pdf[target_col].astype(int), **fit_kwargs)
+                probabilities = model.predict_proba(validation_pdf[feature_cols])[:, 1]
+                scores.append(
+                    self._profit_factor_objective_score(
+                        validation_pdf["target_return"].to_numpy(dtype=float), probabilities
+                    )
+                )
+            return float(np.mean(scores)) if scores else -1.0
+
+        study = optuna.create_study(
+            direction="maximize",
+            sampler=optuna.samplers.TPESampler(seed=self.random_state),
+        )
+        study.optimize(objective, n_trials=self.optuna_n_trials, show_progress_bar=False)
+        best = study.best_params
+        optimized = {
+            "learning_rate": float(best["learning_rate"]),
+            "num_leaves": int(best["num_leaves"]),
+            "max_depth": int(best["max_depth"]),
+            "colsample_bytree": float(best["feature_fraction"]),
+            "min_child_samples": int(best["min_data_in_leaf"]),
+            "lambda_l1": float(best["lambda_l1"]),
+            "lambda_l2": float(best["lambda_l2"]),
+        }
+        self.model.set_params(**optimized)
+        logger.info(
+            "Optuna selected temporal-fold LightGBM parameters "
+            f"(trials={self.optuna_n_trials}, score={study.best_value:.4f})."
+        )
+        return optimized
 
     @staticmethod
     def configured_feature_cols(
@@ -112,7 +251,7 @@ class QuantModelTrainer:
                 pdf["target_return"].set_axis(timestamps),
             ).reset_index(drop=True)
         else:
-            weights = pdf[weight_col].astype(float).fillna(0.0)
+            weights = pd.Series(self._normalized_weights(pdf, weight_col), index=pdf.index)
         weight_mean = float(weights.mean())
         if not np.isfinite(weight_mean) or weight_mean <= 0:
             weights = pd.Series(1.0, index=pdf.index, dtype=float)
@@ -202,8 +341,22 @@ class QuantModelTrainer:
 
             fold_trainer = QuantModelTrainer()
             fold_trainer.model = clone(self.model)
-            fold_trainer.train(pl.from_pandas(pdf.iloc[train_idx]), feature_cols=feature_cols, target_col=target_col, weight_col=weight_col)
+            fold_df = pl.from_pandas(pdf.iloc[train_idx])
+            fold_trainer.optimize_hyperparameters(
+                fold_df,
+                feature_cols=feature_cols,
+                target_col=target_col,
+                weight_col=weight_col,
+            )
+            fold_trainer.train(
+                fold_df,
+                feature_cols=feature_cols,
+                target_col=target_col,
+                weight_col=weight_col,
+            )
             oos_probs[test_idx] = fold_trainer.predict_proba(pl.from_pandas(pdf.iloc[test_idx]), feature_cols=feature_cols)
+            if fold_trainer.model.get_params() != self.model.get_params():
+                self.model = clone(fold_trainer.model)
 
         logger.success("Walk-Forward OOS binary probability predictions completed.")
         return oos_probs

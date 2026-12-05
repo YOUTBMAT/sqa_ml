@@ -21,6 +21,7 @@ from src.backtest.engine import VectorizedBacktester
 from src.backtest.metrics import PerformanceMetrics
 from src.utils.logger import logger
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 THRESHOLDS = [0.50, 0.52, 0.54, 0.56, 0.58, 0.60, 0.62, 0.65]
 
 
@@ -65,7 +66,7 @@ def main() -> int:
     """Parse CLI arguments and run threshold calibration with a time holdout."""
     parser = argparse.ArgumentParser(description="SQA-ML Threshold Calibration")
     parser.add_argument("--symbol", type=str, default=settings.SYMBOLS[0], help="Asset symbol (e.g., ETH/USDT)")
-    parser.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe (e.g., 1h)")
+    parser.add_argument("--timeframe", type=str, default="5m", help="Candle timeframe (e.g., 5m, 1h)")
     parser.add_argument("--holdout", type=float, default=0.3, help="Fraction of the scored period kept for the final check")
     parser.add_argument("--models-dir", type=str, default="models/saved")
     parser.add_argument("--result-json", type=str, default=None)
@@ -95,7 +96,6 @@ def main() -> int:
         raise ValueError(f"Saved model features are missing from calibration data: {missing}")
     oos_probs = QuantModelTrainer().cross_val_predict_walk_forward(df_dataset, feature_cols=feature_cols)
     p_y1 = oos_probs[:, 1]
-
     # Only the out-of-sample scored period is simulated; it is split in time into calibration and holdout.
     scored_ts = pd.to_datetime(df_dataset["timestamp"].to_pandas())[~np.isnan(p_y1)]
     bar_ts = pd.to_datetime(bars["timestamp"].to_pandas())
@@ -113,7 +113,14 @@ def main() -> int:
     probabilities = VectorizedBacktester.probabilities_from_events(bars, df_dataset, p_y1)
     for th in THRESHOLDS:
         sides = VectorizedBacktester.sides_from_events(bars, df_dataset, p_y1, th)
-        m = evaluate(bars, sides, calib_mask, probabilities, bar_ts, end_timestamp=cutoff)
+        m = evaluate(
+            bars,
+            sides,
+            calib_mask,
+            probabilities,
+            bar_ts,
+            end_timestamp=cutoff,
+        )
         print_row(f"{th:.2f}", m)
         score = m["sharpe_ratio"] * 0.5 + min(m["profit_factor"], 3.0) * 0.5
         if m["profit_factor"] >= 1.0 and m["total_trades"] >= 20 and score > best_score:

@@ -89,3 +89,25 @@ def test_holding_hours_convert_to_bars_for_non_hourly_timeframes() -> None:
     first = labels.row(0, named=True)
     assert first["barrier_touched"] == "t1"
     assert first["t1"] - first["timestamp"] == timedelta(hours=12)
+
+
+def test_bar_horizon_converts_to_elapsed_time_for_five_minute_data() -> None:
+    bars = _flat_bars(100).with_columns(
+        pl.Series(
+            "timestamp",
+            [
+                datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
+                for i in range(100)
+            ],
+        ),
+        pl.lit("5m").alias("timeframe"),
+    )
+    labels = TripleBarrierLabeler.get_labels(
+        bars,
+        num_bars=36,
+        timeframe="5m",
+    )
+
+    first = labels.row(0, named=True)
+    assert first["barrier_touched"] == "t1"
+    assert first["t1"] - first["timestamp"] == timedelta(hours=3)

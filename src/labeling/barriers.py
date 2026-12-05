@@ -28,6 +28,16 @@ def timeframe_to_seconds(timeframe: str) -> int:
     return amount * unit_seconds[match.group(2)]
 
 
+def bars_to_hours(num_bars: int, timeframe: str) -> int:
+    """Convert a candle count into the integer elapsed-hour horizon."""
+    if isinstance(num_bars, bool) or not isinstance(num_bars, int) or num_bars < 1:
+        raise ValueError("num_bars must be a positive integer.")
+    duration_seconds = num_bars * timeframe_to_seconds(timeframe)
+    if duration_seconds % 3600:
+        raise ValueError("The configured bar horizon must convert to whole hours.")
+    return duration_seconds // 3600
+
+
 def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int) -> pd.Series:
     """Average True Range (EWM of the true range), known at each bar's close."""
     prev_close = close.shift(1)
@@ -104,7 +114,11 @@ def simulate_trade(
             "1970-01-01", periods=len(close), freq="h"
         )
     else:
-        timestamp_values = pd.DatetimeIndex(pd.to_datetime(np.asarray(timestamps)))
+        timestamp_values = (
+            timestamps
+            if isinstance(timestamps, pd.DatetimeIndex)
+            else pd.DatetimeIndex(pd.to_datetime(np.asarray(timestamps)))
+        )
     if len(timestamp_values) != len(close):
         raise ValueError("timestamps must have the same length as the price arrays.")
     if timestamp_values.isna().any() or timestamp_values.has_duplicates:
@@ -140,4 +154,58 @@ def simulate_trade(
     if expiry_idx < len(close):
         return TradeOutcome(expiry_idx, float(close[expiry_idx]), "t1")
 
+    return None
+
+
+def rolling_volatility(close: pd.Series, window: int) -> pd.Series:
+    """Return causal close-to-close volatility used by rolling TBM labels."""
+    if isinstance(window, bool) or not isinstance(window, int) or window < 2:
+        raise ValueError("window must be an integer >= 2.")
+    return close.astype(float).pct_change().rolling(window, min_periods=2).std()
+
+
+def simulate_volatility_trade(
+    open_: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    entry_idx: int,
+    side: int,
+    volatility_value: float,
+    pt_mult: float,
+    sl_mult: float,
+    max_holding_hours: int,
+    timestamps: pd.Series | np.ndarray,
+) -> TradeOutcome | None:
+    """Simulate a trade using percentage-volatility TBM barriers."""
+    if not np.isfinite(volatility_value) or volatility_value <= 0:
+        raise ValueError("volatility_value must be finite and positive.")
+    if side not in (-1, 1):
+        raise ValueError("side must be either 1 or -1.")
+    timestamp_values = (
+        timestamps
+        if isinstance(timestamps, pd.DatetimeIndex)
+        else pd.DatetimeIndex(pd.to_datetime(np.asarray(timestamps)))
+    )
+    if len(timestamp_values) != len(close):
+        raise ValueError("timestamps must have the same length as the price arrays.")
+    if entry_idx < 0 or entry_idx >= len(close):
+        raise IndexError("entry_idx is outside the price arrays.")
+    if not timestamp_values.is_monotonic_increasing or timestamp_values.has_duplicates:
+        raise ValueError("timestamps must be unique and sorted.")
+
+    entry = float(close[entry_idx])
+    take_profit = entry * (1.0 + side * pt_mult * volatility_value)
+    stop_loss = entry * (1.0 - side * sl_mult * volatility_value)
+    deadline = timestamp_values[entry_idx] + pd.Timedelta(hours=max_holding_hours)
+    expiry_idx = timestamp_values.searchsorted(deadline, side="left")
+    if expiry_idx <= entry_idx:
+        expiry_idx = entry_idx + 1
+
+    for j in range(entry_idx + 1, min(expiry_idx, len(close))):
+        hit = check_bar(side, take_profit, stop_loss, open_[j], high[j], low[j])
+        if hit is not None:
+            return TradeOutcome(j, float(hit[1]), hit[0])
+    if expiry_idx < len(close):
+        return TradeOutcome(expiry_idx, float(close[expiry_idx]), "t1")
     return None

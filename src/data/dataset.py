@@ -51,7 +51,16 @@ class DatasetBuilder:
 
         # 2. Compute Triple Barrier Labels
         df_labeled = TripleBarrierLabeler.get_labels(
-            df_features, pt_sl=pt_sl, num_bars=num_bars, max_holding_hours=max_holding_hours
+            df_features,
+            pt_sl=pt_sl,
+            num_bars=settings.TBM_NUM_BARS if num_bars is None else num_bars,
+            max_holding_hours=max_holding_hours,
+            timeframe=timeframe,
+            volatility_window=settings.TBM_VOLATILITY_WINDOW,
+            use_rolling_volatility=True,
+            event_filter=True,
+            event_zscore_window=settings.EVENT_FILTER_WINDOW,
+            event_z_threshold=settings.EVENT_FILTER_Z_THRESHOLD,
         )
         if df_labeled.is_empty():
             logger.warning(f"Labeling produced empty dataset for {symbol} ({timeframe}).")

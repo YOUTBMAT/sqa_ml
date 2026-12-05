@@ -138,6 +138,8 @@ def test_pipeline_execution() -> None:
         "ema_200_dist",
         "hurst_100",
         "rsi_adaptive",
+        "rsi_14",
+        "bb_percent_b",
     ]
     for col in expected_cols:
         assert col in result_df.columns, f"Missing expected feature column: {col}"

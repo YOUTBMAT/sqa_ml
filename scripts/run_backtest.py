@@ -20,7 +20,7 @@ def main() -> None:
     """Parse CLI arguments and execute the continuous hourly backtest."""
     parser = argparse.ArgumentParser(description="SQA-ML Continuous Hourly Backtest CLI")
     parser.add_argument("--symbol", type=str, default=settings.SYMBOLS[0], help="Asset symbol (e.g., ETH/USDT)")
-    parser.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe (e.g., 1h)")
+    parser.add_argument("--timeframe", type=str, default="5m", help="Candle timeframe (e.g., 5m, 1h)")
     parser.add_argument(
         "--mode", type=str, choices=["standard", "walk-forward"], default="walk-forward",
         help="walk-forward: out-of-sample probabilities only. standard: saved model on its own training data (in-sample)",

@@ -21,7 +21,7 @@ def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="1h",
+        default="5m",
         help="Candle timeframe (e.g., 1h, 1d)",
     )
     parser.add_argument(

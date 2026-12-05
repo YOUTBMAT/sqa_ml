@@ -12,6 +12,8 @@ from src.utils.logger import logger
 class MarketRegimeHMM:
     """Infer low-, medium-, and high-volatility regimes without look-ahead."""
 
+    CHOPPY_REGIME = 0
+
     def __init__(
         self,
         n_components: int = 3,
@@ -39,10 +41,24 @@ class MarketRegimeHMM:
 
     @staticmethod
     def _ordered_state_labels(model: object) -> dict[int, int]:
-        """Map HMM labels deterministically by fitted volatility."""
+        """Map the lowest-volatility state to the choppy regime zero."""
         means = np.asarray(model.means_, dtype=float)
         order = np.argsort(means[:, 1])
         return {int(state): int(label) for label, state in enumerate(order)}
+
+    @staticmethod
+    def _repair_transition_matrix(model: object) -> None:
+        """Repair degenerate fitted transitions before calling predict()."""
+        transition = np.asarray(model.transmat_, dtype=float)
+        if transition.ndim != 2 or transition.shape[0] != transition.shape[1]:
+            raise ValueError("HMM transition matrix must be square.")
+        row_sums = transition.sum(axis=1)
+        invalid = ~np.isfinite(row_sums) | (row_sums <= 0)
+        if invalid.any():
+            transition[invalid] = 1.0 / transition.shape[1]
+        valid = ~invalid
+        transition[valid] /= row_sums[valid, None]
+        model.transmat_ = transition
 
     def transform(
         self,
@@ -117,6 +133,7 @@ class MarketRegimeHMM:
                 candidate.fit(scaled_history)
                 if not candidate.monitor_.converged:
                     raise RuntimeError("GaussianHMM did not converge.")
+                self._repair_transition_matrix(candidate)
                 labels = self._ordered_state_labels(candidate)
                 state = int(candidate.predict(scaled_history[-1:].copy())[0])
                 model = candidate

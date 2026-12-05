@@ -4,7 +4,14 @@ import numpy as np
 import pandas as pd
 import polars as pl
 from config.settings import settings
-from src.labeling.barriers import atr, simulate_trade, timeframe_to_seconds
+from src.labeling.barriers import (
+    atr,
+    bars_to_hours,
+    rolling_volatility,
+    simulate_trade,
+    simulate_volatility_trade,
+    timeframe_to_seconds,
+)
 from src.risk.portfolio import PortfolioManager
 from src.utils.logger import logger
 
@@ -64,9 +71,12 @@ class VectorizedBacktester:
         )
 
     def run(
-        self, bars: pl.DataFrame, sides: np.ndarray, signal_probabilities: np.ndarray
+        self,
+        bars: pl.DataFrame,
+        sides: np.ndarray,
+        signal_probabilities: np.ndarray,
     ) -> pd.DataFrame:
-        """Simulate trades on continuous hourly bars and return one row per closed trade.
+        """Simulate trades using only the dynamic triple-barrier rules.
 
         Each nonzero side and its probability are known at that bar's close.
         Entries happen at that close; a new entry is allowed from the bar where the previous trade exited.
@@ -74,12 +84,27 @@ class VectorizedBacktester:
         if len(sides) != len(bars) or len(signal_probabilities) != len(bars):
             raise ValueError("Sides and signal probabilities must match the bar count.")
         logger.info("Running continuous barrier backtest...")
-        pdf = bars.select(["timestamp", "open", "high", "low", "close"]).to_pandas()
+        pdf = bars.select(
+            [
+                "timestamp",
+                "open",
+                "high",
+                "low",
+                "close",
+            ]
+        ).to_pandas()
         open_, high, low, close = (pdf[c].to_numpy(dtype=float) for c in ("open", "high", "low", "close"))
         atr_values = atr(pdf["high"], pdf["low"], pdf["close"], settings.ATR_PERIOD).to_numpy()
+        volatility_values = rolling_volatility(
+            pdf["close"], settings.TBM_VOLATILITY_WINDOW
+        ).to_numpy()
         timestamps = pd.to_datetime(pdf["timestamp"])
         timeframe = str(bars["timeframe"][0]) if "timeframe" in bars.columns else "1h"
-        max_holding_hours = self.max_holding_hours or settings.MAX_HOLD_HOURS
+        max_holding_hours = self.max_holding_hours or (
+            bars_to_hours(settings.TBM_NUM_BARS, timeframe)
+            if timeframe == settings.DEFAULT_TIMEFRAME
+            else settings.MAX_HOLD_HOURS
+        )
         timeframe_to_seconds(timeframe)
 
         equity = self.initial_capital
@@ -93,7 +118,13 @@ class VectorizedBacktester:
         i = 0
         while i < len(close):
             side = int(sides[i])
-            if side == 0 or not np.isfinite(atr_values[i]) or atr_values[i] <= 0:
+            if (
+                side == 0
+                or not np.isfinite(atr_values[i])
+                or atr_values[i] <= 0
+                or not np.isfinite(volatility_values[i])
+                or volatility_values[i] <= 0
+            ):
                 i += 1
                 continue
             probability = float(signal_probabilities[i])
@@ -128,14 +159,14 @@ class VectorizedBacktester:
             if not approved or not volatility_ok:
                 i += 1
                 continue
-            outcome = simulate_trade(
+            outcome = simulate_volatility_trade(
                 open_,
                 high,
                 low,
                 close,
                 i,
                 side,
-                atr_values[i],
+                volatility_values[i],
                 self.pt_mult,
                 self.sl_mult,
                 max_holding_hours=max_holding_hours,
@@ -143,13 +174,16 @@ class VectorizedBacktester:
             )
             if outcome is None:
                 break  # data ends before the trade resolves
-            gross = (outcome.exit_price - close[i]) / close[i] * side
+            exit_idx = outcome.exit_idx
+            exit_price = outcome.exit_price
+            barrier = outcome.barrier
+            gross = (exit_price - close[i]) / close[i] * side
             entry_fill = close[i] * (1.0 + side * self.slippage)
-            exit_fill = outcome.exit_price * (1.0 - side * self.slippage)
+            exit_fill = exit_price * (1.0 - side * self.slippage)
             gross_pnl = amount * (exit_fill - entry_fill) * side
             fees = amount * (abs(entry_fill) + abs(exit_fill)) * self.fee_rate
             slippage_cost = amount * (
-                abs(entry_fill - close[i]) + abs(exit_fill - outcome.exit_price)
+                abs(entry_fill - close[i]) + abs(exit_fill - exit_price)
             )
             net_pnl = gross_pnl - fees
             net = net_pnl / equity
@@ -166,20 +200,22 @@ class VectorizedBacktester:
             peak_equity = max(peak_equity, equity)
             trades.append(
                 [
-                    timestamps[i], timestamps[outcome.exit_idx], side, close[i], outcome.exit_price,
-                    outcome.barrier, gross, net, fees, slippage_cost, amount, notional,
+                    timestamps[i], timestamps[exit_idx], side, close[i], exit_price,
+                    barrier, gross, net, fees, slippage_cost, amount, notional,
                     equity_before, equity,
                 ]
             )
-            i = outcome.exit_idx
+            i = exit_idx
 
         trade_df = pd.DataFrame(trades, columns=TRADE_COLUMNS)
         equity_curve = pd.Series(
-            self.initial_capital,
+            np.nan,
             index=timestamps,
             dtype=float,
             name="equity",
         )
+        if len(equity_curve):
+            equity_curve.iloc[0] = self.initial_capital
         for trade in trades:
             entry_ts, exit_ts = trade[0], trade[1]
             entry_idx = int(timestamps.searchsorted(entry_ts, side="left"))
