@@ -96,6 +96,9 @@ async def test_bot_runner_single_iteration(
         return_value=({"vol_parkinson": 0.30 if severe_drift else 0.0}, severe_drift),
     ):
         await runner._process_symbol("BTC/USDT", mock_engine)
+        mock_collector_cls.assert_called_with(public_only=True)
+        collection_call = mock_collector.__aenter__.return_value.fetch_ohlcv_historical.await_args
+        assert collection_call.args[2] == collection_call.args[3] - timedelta(hours=2500)
 
     if severe_drift:
         mock_engine.place_order.assert_not_awaited()
@@ -113,3 +116,44 @@ async def test_bot_runner_single_iteration(
     # Circuit breaker gets real mark-to-market numbers, not hardcoded defaults.
     assert kwargs["current_equity"] == 9500.0 and kwargs["peak_equity"] == 10000.0
     assert kwargs["daily_pnl_pct"] == pytest.approx(9500.0 / 9800.0 - 1.0)
+
+
+@pytest.mark.asyncio
+@patch("src.execution.runner.CryptoCollector")
+async def test_active_autotrain_lock_skips_feature_pipeline(
+    mock_collector_cls: MagicMock, tmp_path, monkeypatch
+) -> None:
+    """Keep PAPER position updates active while avoiding expensive entry work under the lock."""
+    timestamp = datetime.now(timezone.utc) - timedelta(minutes=10)
+    bars = pl.DataFrame(
+        {
+            "timestamp": [timestamp - timedelta(minutes=5), timestamp],
+            "open": [100.0, 100.0],
+            "high": [101.0, 101.0],
+            "low": [99.0, 99.0],
+            "close": [100.0, 100.0],
+            "volume": [10.0, 10.0],
+        }
+    )
+    collector = MagicMock()
+    collector.__aenter__.return_value.fetch_ohlcv_historical = AsyncMock(
+        return_value=bars
+    )
+    mock_collector_cls.return_value = collector
+
+    lock_path = tmp_path / "autotrain_safety_lock.json"
+    lock_path.write_text('{"active": true, "reason": "test"}', encoding="utf-8")
+    monkeypatch.setattr(
+        "src.execution.runner.AUTOTRAIN_SAFETY_LOCK_PATH", lock_path
+    )
+    runner = BotRunner(symbols=["ETH/USDT"], timeframe="5m")
+    pipeline_run = MagicMock()
+    runner.feature_pipeline.run = pipeline_run
+    engine = MagicMock()
+    engine.paper_trader.has_open_position.return_value = False
+
+    await runner._process_symbol("ETH/USDT", engine)
+
+    mock_collector_cls.assert_not_called()
+    engine.paper_trader.update_positions.assert_not_called()
+    pipeline_run.assert_not_called()

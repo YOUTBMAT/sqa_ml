@@ -30,6 +30,7 @@ CRITICAL_DRIFT_FEATURES = (
 AUTOTRAIN_SAFETY_LOCK_PATH = (
     Path(__file__).resolve().parents[2] / "models" / "saved" / "autotrain_safety_lock.json"
 )
+LIVE_LOOKBACK_BARS = 2500
 
 
 class BotRunner:
@@ -95,15 +96,46 @@ class BotRunner:
         self.is_running = False
         await self.notifier.send_message("<b>🛑 SQA-ML BOT STOPPED GRACEFULLY</b>")
 
+    @staticmethod
+    def _safety_lock_is_active(symbol: str) -> bool:
+        """Fail closed when the autotrain lock is active or cannot be read."""
+        safety_lock = AUTOTRAIN_SAFETY_LOCK_PATH
+        if not safety_lock.exists():
+            return False
+        try:
+            lock_data = json.loads(safety_lock.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.error(f"Cannot read autotrain safety lock {safety_lock}: {exc}")
+            return True
+        if lock_data.get("active", True):
+            logger.warning(
+                f"Autotrain safety lock is active for {symbol}: "
+                f"{lock_data.get('reason', 'no reason supplied')}. "
+                "New entries are disabled."
+            )
+            return True
+        return False
+
     async def _process_symbol(self, symbol: str, engine: ExecutionEngine) -> None:
         """Process a single symbol iteration (Collect -> Feature -> Predict -> Risk -> Execute -> Notify)."""
         logger.info(f"Processing iteration for {symbol}...")
 
-        # 1. Data Collection (fetching recent candles - ~2000 candles for FFD & EMA-200 convergence)
-        now = datetime.now(timezone.utc)
-        start_time = now - timedelta(days=90)
+        safety_lock_active = self._safety_lock_is_active(symbol)
+        if safety_lock_active and not engine.paper_trader.has_open_position(symbol):
+            logger.info(
+                f"Skipping market-data collection for {symbol}: safety lock is active "
+                "and there is no PAPER position to manage."
+            )
+            return
 
-        async with CryptoCollector() as collector:
+        # Keep enough history for EMA-200, fractional differentiation, and the rolling HMM.
+        now = datetime.now(timezone.utc)
+        interval_seconds = timeframe_to_seconds(self.timeframe)
+        start_time = now - timedelta(
+            seconds=interval_seconds * LIVE_LOOKBACK_BARS
+        )
+
+        async with CryptoCollector(public_only=True) as collector:
             df_candles = await collector.fetch_ohlcv_historical(symbol, self.timeframe, start_time, now)
 
         if df_candles.is_empty():
@@ -111,7 +143,6 @@ class BotRunner:
             return
 
         # Exchange timestamps identify candle opens; exclude the current incomplete interval.
-        interval_seconds = timeframe_to_seconds(self.timeframe)
         current_bucket = datetime.fromtimestamp(
             math.floor(now.timestamp() / interval_seconds) * interval_seconds,
             tz=timezone.utc,
@@ -132,11 +163,20 @@ class BotRunner:
         # Check if a new candle closed.
         latest_candle_ts = df_candles["timestamp"][-1]
         if symbol in self.last_processed_candle_ts and latest_candle_ts <= self.last_processed_candle_ts[symbol]:
-            logger.debug(f"No new 1h candle closed for {symbol} (Latest: {latest_candle_ts}). Skipping iteration.")
+            logger.debug(
+                f"No new {self.timeframe} candle closed for {symbol} "
+                f"(Latest: {latest_candle_ts}). Skipping iteration."
+            )
             return
 
         self.last_processed_candle_ts[symbol] = latest_candle_ts
-        logger.info(f"New 1h candle closed for {symbol} at {latest_candle_ts}. Proceeding with pipeline...")
+        logger.info(
+            f"New {self.timeframe} candle closed for {symbol} at {latest_candle_ts}. "
+            "Proceeding with pipeline..."
+        )
+
+        if safety_lock_active or self._safety_lock_is_active(symbol):
+            return
 
         # 2. Feature Engineering
         df_features = self.feature_pipeline.run(df_candles)
@@ -191,20 +231,6 @@ class BotRunner:
             return
         if self.protective_mode.pop(symbol, False):
             logger.info(f"Protective mode cleared for {symbol}: feature distributions normalized.")
-
-        safety_lock = AUTOTRAIN_SAFETY_LOCK_PATH
-        if safety_lock.exists():
-            try:
-                lock_data = json.loads(safety_lock.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                logger.error(f"Cannot read autotrain safety lock {safety_lock}: {exc}")
-                return
-            if lock_data.get("active", True):
-                logger.warning(
-                    f"Autotrain safety lock is active for {symbol}: "
-                    f"{lock_data.get('reason', 'no reason supplied')}. New entries are disabled."
-                )
-                return
 
         # 3. Model Prediction & 2-Stage Primary Signal Filtering
         try:
