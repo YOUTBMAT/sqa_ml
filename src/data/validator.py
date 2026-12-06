@@ -4,6 +4,9 @@ import polars as pl
 from datetime import timedelta
 from src.utils.logger import logger
 
+REQUIRED_COLUMNS = ["timestamp", "symbol", "open", "high", "low", "close", "volume"]
+PRICE_VOLUME_COLUMNS = ["open", "high", "low", "close", "volume"]
+
 
 class DataValidator:
     """Validator and cleaner for market data DataFrames."""
@@ -19,6 +22,9 @@ class DataValidator:
         4. Sort chronologically by timestamp.
         5. Ensure UTC timezone.
         """
+        missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+        if missing:
+            raise ValueError(f"OHLCV DataFrame is missing required columns: {missing}")
         if df.is_empty():
             return df
 
@@ -30,7 +36,8 @@ class DataValidator:
 
         # 2. Sanity checks (prices > 0, volume >= 0, high >= low, open >= low, open <= high, close >= low, close <= high)
         df = df.filter(
-            (pl.col("open") > 0)
+            pl.all_horizontal(pl.col(PRICE_VOLUME_COLUMNS).is_finite())
+            & (pl.col("open") > 0)
             & (pl.col("high") > 0)
             & (pl.col("low") > 0)
             & (pl.col("close") > 0)
