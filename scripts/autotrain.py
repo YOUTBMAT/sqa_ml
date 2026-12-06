@@ -77,11 +77,37 @@ async def download_and_build_features(symbol: str, timeframe: str, days: int, ex
     return len(features)
 
 
-def run_step(label: str, command: list[str], environment: dict[str, str]) -> None:
-    """Run one pipeline subprocess and raise on failure."""
+def describe_rejection(calibration: dict) -> str:
+    """Explain a rejected calibration, separating 'holdout not executed' from 'executed and failed'."""
+    reason = calibration.get("reason", "unspecified")
+    if calibration.get("holdout_status") == "executed_failed":
+        return f"Calibration rejected: holdout executed and failed ({reason})."
+    return f"Calibration rejected: holdout NOT executed ({reason})."
+
+
+def validate_for_promotion(calibration: dict) -> None:
+    """Raise unless calibration approved a threshold and an executed holdout is positive."""
+    threshold = calibration.get("threshold")
+    if calibration.get("status") != "approved":
+        raise ValueError("Refusing to promote a model without approved calibration.")
+    if not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("Approved calibration must include a finite probability threshold in [0, 1].")
+    holdout = calibration.get("holdout")
+    if calibration.get("holdout_status") != "executed_passed" or not isinstance(holdout, dict):
+        raise ValueError("Refusing to promote: holdout was not executed and passed.")
+    if not holdout.get("profit_factor", 0) > 1.0 or not holdout.get("total_return_pct", 0) > 0:
+        raise ValueError("Refusing to promote: holdout is not positive (PF > 1 and return > 0 required).")
+
+
+def run_step(
+    label: str, command: list[str], environment: dict[str, str], accepted_codes: tuple[int, ...] = (0,)
+) -> None:
+    """Run one pipeline subprocess and raise unless its exit code is accepted."""
     logger.info(f"Autotrain step: {label}")
     logger.info("Command: " + " ".join(command))
-    subprocess.run(command, cwd=PROJECT_ROOT, env=environment, check=True)
+    completed = subprocess.run(command, cwd=PROJECT_ROOT, env=environment)
+    if completed.returncode not in accepted_codes:
+        raise subprocess.CalledProcessError(completed.returncode, command)
     logger.success(f"Autotrain step complete: {label}")
 
 
@@ -93,11 +119,8 @@ def promote_staged_model(
     calibration_result: dict,
 ) -> None:
     """Atomically replace individual production artifacts while the safety lock remains active."""
-    threshold = calibration_result.get("threshold")
-    if calibration_result.get("status") != "approved":
-        raise ValueError("Refusing to promote a model without approved calibration.")
-    if not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
-        raise ValueError("Approved calibration must include a finite probability threshold in [0, 1].")
+    validate_for_promotion(calibration_result)
+    threshold = calibration_result["threshold"]
 
     sanitized = symbol.replace("/", "_").replace("-", "_").lower()
     production_models = PROJECT_ROOT / "models" / "saved"
@@ -197,10 +220,11 @@ def main() -> int:
                 "--require-positive-holdout",
             ],
             environment,
+            accepted_codes=(0, 2),
         )
         calibration = json.loads(result_path.read_text(encoding="utf-8"))
         if calibration.get("status") != "approved":
-            raise RuntimeError("Calibration did not approve a positive threshold and holdout.")
+            raise RuntimeError(describe_rejection(calibration))
 
         promote_staged_model(
             args.symbol, args.timeframe, staged_models, staged_features, calibration
