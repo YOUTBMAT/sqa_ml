@@ -114,6 +114,7 @@ src/models/              LightGBM, validação e persistência
 src/backtest/            Simulador contínuo e métricas
 src/execution/           Runner, engine, PaperTrader e FSM
 src/risk/                PortfolioManager e limites de risco
+src/rl/                 EXPERIMENTAL: ambiente de saída e PPO; fora do backtest e do runner (saídas ativas = Triple Barrier). Pesos (models/*.zip) não são versionados
 src/validation/          Purged CV e detector PSI
 tests/                   Testes unitários e de regressão
 ```
