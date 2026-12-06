@@ -247,8 +247,9 @@ class QuantModelTrainer:
                 {"t1": pd.to_datetime(pdf["t1"])},
                 index=timestamps,
             )
-            close_idx = pd.DatetimeIndex(timestamps)
-            concurrency = SampleWeights.get_num_co_events(close_idx, events)
+            concurrency = SampleWeights.get_num_co_events(
+                SampleWeights.event_bar_grid(events), events
+            )
             uniqueness = SampleWeights.get_sample_uniqueness(events, concurrency)
             weights = SampleWeights.get_sample_weights(
                 events,

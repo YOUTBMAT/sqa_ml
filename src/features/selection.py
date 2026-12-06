@@ -71,7 +71,7 @@ class PurgedFeatureSelector:
                 train_events["t1"] = pd.to_datetime(train_events["t1"], utc=True)
                 train_events = train_events.set_index("timestamp").sort_index()
                 concurrency = SampleWeights.get_num_co_events(
-                    pd.DatetimeIndex(train_events.index), train_events[["t1"]]
+                    SampleWeights.event_bar_grid(train_events), train_events[["t1"]]
                 )
                 uniqueness = SampleWeights.get_sample_uniqueness(
                     train_events[["t1"]], concurrency

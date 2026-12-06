@@ -1,6 +1,7 @@
 """Tests for the shared triple-barrier geometry used by labels, backtest and paper execution."""
 
 import numpy as np
+import pytest
 import pandas as pd
 import polars as pl
 from datetime import datetime, timezone, timedelta
@@ -96,3 +97,85 @@ def test_label_matches_backtest_outcome() -> None:
             i, int(row["primary_signal"]), atr_values[i], 1.5, 1.0, 24,
         )
         assert out.barrier == row["barrier_touched"]
+
+
+# --- sample weights / concurrency on inclusive [t0, t1] ---------------------
+
+from src.labeling.sample_weights import SampleWeights  # noqa: E402
+
+
+def _events(spans: list[tuple[int, int]]) -> pd.DataFrame:
+    base = pd.Timestamp("2026-01-01", tz="UTC")
+    return pd.DataFrame(
+        {"t1": [base + pd.Timedelta(hours=b) for _, b in spans]},
+        index=pd.DatetimeIndex([base + pd.Timedelta(hours=a) for a, _ in spans]),
+    )
+
+
+def _grid(hours: int) -> pd.DatetimeIndex:
+    return pd.date_range("2026-01-01", periods=hours + 1, freq="h", tz="UTC")
+
+
+def test_concurrency_is_inclusive_on_both_ends() -> None:
+    # B starts exactly when A ends: both are active at that shared bar.
+    co = SampleWeights.get_num_co_events(_grid(10), _events([(0, 4), (4, 8)]))
+    assert co.tolist() == [1, 1, 1, 1, 2, 1, 1, 1, 1, 0, 0]
+
+
+def test_uniqueness_needs_the_full_bar_grid_not_only_event_timestamps() -> None:
+    events = _events([(0, 100), (50, 60)])
+    co = SampleWeights.get_num_co_events(_grid(100), events)
+    uniq = SampleWeights.get_sample_uniqueness(events, co)
+    # A shares 11 of its 101 bars with B; B shares all 11 of its bars with A.
+    assert np.isclose(uniq.iloc[0], (90 + 11 * 0.5) / 101)
+    assert np.isclose(uniq.iloc[1], 0.5)
+    # Event timestamps alone hide the overlap: only 2 grid points, so A looks far more unique-less.
+    sparse = SampleWeights.get_num_co_events(events.index, events)
+    assert not np.isclose(SampleWeights.get_sample_uniqueness(events, sparse).iloc[0], uniq.iloc[0])
+
+
+def test_event_bar_grid_covers_all_spans_with_the_bar_step() -> None:
+    grid = SampleWeights.event_bar_grid(_events([(2, 9), (5, 14)]))
+    assert grid[0] == pd.Timestamp("2026-01-01 02:00", tz="UTC")
+    assert grid[-1] == pd.Timestamp("2026-01-01 14:00", tz="UTC")
+    assert (grid[1:] - grid[:-1] == pd.Timedelta(hours=1)).all()
+
+
+def test_event_bar_grid_rejects_pathological_step() -> None:
+    base = pd.Timestamp("2026-01-01", tz="UTC")
+    events = pd.DataFrame(
+        {"t1": [base + pd.Timedelta(days=3000)] * 2},
+        index=pd.DatetimeIndex([base, base + pd.Timedelta(seconds=1)]),
+    )
+    with pytest.raises(ValueError):
+        SampleWeights.event_bar_grid(events)
+
+
+def test_weights_validate_indexes_and_zero_out_non_finite_returns() -> None:
+    events = _events([(0, 4), (10, 14)])
+    uniq = pd.Series([1.0, 0.5], index=events.index)
+    ret = pd.Series([0.02, np.inf], index=events.index)
+    assert SampleWeights.get_sample_weights(events, uniq, ret).tolist() == [0.02, 0.0]
+    with pytest.raises(ValueError):
+        SampleWeights.get_sample_weights(events, uniq.reset_index(drop=True), ret)
+
+
+def test_event_sampled_labels_still_overlap_and_are_downweighted() -> None:
+    rng = np.random.default_rng(3)
+    close = 100.0 * np.exp(np.cumsum(rng.normal(0, 0.004, 600)))
+    df = _bars(close, high_pad=0.1).with_columns(
+        pl.Series("aggression_delta_normalized", rng.normal(0, 1, 600))
+    )
+    labels = TripleBarrierLabeler.get_labels(
+        df, pt_sl=[1.5, 1.0], num_bars=24, event_filter=True,
+        event_zscore_window=20, event_z_threshold=1.0,
+    ).to_pandas()
+    events = pd.DataFrame(
+        {"t1": pd.to_datetime(labels["t1"], utc=True).to_numpy()},
+        index=pd.DatetimeIndex(pd.to_datetime(labels["timestamp"], utc=True)),
+    )
+    bars = pd.DatetimeIndex(pd.to_datetime(df["timestamp"].to_pandas(), utc=True))
+    co = SampleWeights.get_num_co_events(bars, events)
+    uniq = SampleWeights.get_sample_uniqueness(events, co)
+    assert co.max() > 1  # sampling does not remove all overlap
+    assert ((uniq > 0) & (uniq <= 1)).all() and (uniq < 1).any()
