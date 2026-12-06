@@ -35,3 +35,25 @@ def test_status_message_rejects_zero_initial_balance() -> None:
             "No alert",
             None,
         )
+
+
+def test_status_message_inactive_lock_and_no_positions() -> None:
+    message = format_status_message(
+        {"balance": 9_000.0, "initial_balance": 10_000.0, "positions": {}},
+        "active",
+        "No alert",
+        {"active": False},
+    )
+    assert "Safety lock: INACTIVE" in message
+    assert "• None" in message
+    assert "\-10\.00%" in message
+
+
+def test_status_message_truncates_long_lock_reason() -> None:
+    message = format_status_message(
+        {"balance": 1.0, "initial_balance": 1.0, "positions": {}},
+        "active",
+        "No alert",
+        {"active": True, "reason": "x" * 500},
+    )
+    assert "x" * 181 not in message

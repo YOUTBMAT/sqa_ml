@@ -1,9 +1,13 @@
 """Healthcheck utility to validate database connection, TimescaleDB extension, and external CCXT APIs."""
 
+import asyncio
+import sys
+
 import ccxt
 from sqlalchemy import text
 from src.data.database import engine
 from src.utils.logger import logger
+from src.utils.notifications import TelegramNotifier
 from config.settings import settings
 
 
@@ -43,12 +47,12 @@ def check_timescaledb_extension() -> bool:
         return False
 
 
-def check_ccxt_api(symbol: str = "BTC/USDT") -> bool:
+def check_ccxt_api(symbol: str = settings.SYMBOLS[0]) -> bool:
     """Test public API connectivity to the exchange via CCXT."""
     logger.info(f"Checking CCXT public API connectivity ({settings.DEFAULT_EXCHANGE} - {symbol})...")
     try:
         exchange_class = getattr(ccxt, settings.DEFAULT_EXCHANGE)
-        exchange = exchange_class({"enableRateLimit": True})
+        exchange = exchange_class({"enableRateLimit": True, "timeout": 10_000})
         ticker = exchange.fetch_ticker(symbol)
         last_price = ticker.get("last")
         logger.success(f"CCXT API connection SUCCESSFUL. {symbol} current price: {last_price}")
@@ -76,7 +80,14 @@ def run_healthcheck() -> bool:
     return all_passed
 
 
+def main() -> int:
+    """Run the healthcheck, alert via Telegram on failure, and return the exit code."""
+    if run_healthcheck():
+        return 0
+    message = "<b>🚨 SQA-ML HEALTHCHECK FAILED</b>\nCheck the service logs."
+    asyncio.run(TelegramNotifier().send_message(message))
+    return 1
+
+
 if __name__ == "__main__":
-    passed = run_healthcheck()
-    import sys
-    sys.exit(0 if passed else 1)
+    sys.exit(main())
