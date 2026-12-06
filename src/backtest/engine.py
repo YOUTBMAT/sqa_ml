@@ -8,9 +8,7 @@ from src.labeling.barriers import (
     atr,
     bars_to_hours,
     rolling_volatility,
-    simulate_trade,
     simulate_volatility_trade,
-    timeframe_to_seconds,
 )
 from src.risk.portfolio import PortfolioManager
 from src.utils.logger import logger
@@ -70,6 +68,16 @@ class VectorizedBacktester:
             .to_numpy()
         )
 
+    @staticmethod
+    def _horizon_hours(bars: pl.DataFrame) -> int:
+        """Vertical barrier in hours, as the labeler computes it: TBM_NUM_BARS candles of the bars' timeframe.
+
+        Bars without a timeframe column keep the legacy MAX_HOLD_HOURS default.
+        """
+        if "timeframe" not in bars.columns:
+            return settings.MAX_HOLD_HOURS
+        return bars_to_hours(settings.TBM_NUM_BARS, str(bars["timeframe"][0]))
+
     def run(
         self,
         bars: pl.DataFrame,
@@ -99,13 +107,7 @@ class VectorizedBacktester:
             pdf["close"], settings.TBM_VOLATILITY_WINDOW
         ).to_numpy()
         timestamps = pd.to_datetime(pdf["timestamp"])
-        timeframe = str(bars["timeframe"][0]) if "timeframe" in bars.columns else "1h"
-        max_holding_hours = self.max_holding_hours or (
-            bars_to_hours(settings.TBM_NUM_BARS, timeframe)
-            if timeframe == settings.DEFAULT_TIMEFRAME
-            else settings.MAX_HOLD_HOURS
-        )
-        timeframe_to_seconds(timeframe)
+        max_holding_hours = self.max_holding_hours or self._horizon_hours(bars)
 
         equity = self.initial_capital
         peak_equity = equity

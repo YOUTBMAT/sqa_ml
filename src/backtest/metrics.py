@@ -12,8 +12,9 @@ class PerformanceMetrics:
     def calculate_metrics(trades: pd.DataFrame, initial_capital: float, span_years: float) -> dict:
         """Calculate metrics from the backtester's trade list.
 
-        Sharpe/Sortino are per-trade ratios annualized by the observed trades per year.
-        Max drawdown is measured on closed-trade equity, starting from the initial capital.
+        Sharpe/Sortino use per-bar returns of the marked equity curve (``trades.attrs["equity_curve"]``),
+        annualized by observed bars per year; without a curve they fall back to per-trade returns.
+        Max drawdown is measured on that same curve, or on closed-trade equity from the initial capital.
         """
         logger.info("Calculating performance metrics...")
         equity_curve = trades.attrs.get("equity_curve")
