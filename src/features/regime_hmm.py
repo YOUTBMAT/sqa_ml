@@ -2,11 +2,43 @@
 
 from __future__ import annotations
 
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
 import numpy as np
 import polars as pl
 from sklearn.preprocessing import StandardScaler
 
 from src.utils.logger import logger
+
+
+class DegenerateTransitionError(ValueError):
+    """Raised when a fitted HMM has unusable transition probabilities."""
+
+
+@dataclass
+class HMMFitDiagnostics:
+    """Counts of rolling HMM refits so fallbacks are observable, not silent."""
+
+    attempts: int = 0
+    failures: int = 0
+    nonconverged: int = 0
+    degenerate_transitions: int = 0
+
+
+@contextmanager
+def _quiet_hmmlearn_numpy_deprecation() -> Iterator[None]:
+    """Hide only hmmlearn's own NumPy 2.5 shape-setting deprecation (third-party code)."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="Setting the shape on a NumPy array",
+            category=DeprecationWarning,
+            module=r"hmmlearn\.",
+        )
+        yield
 
 
 class MarketRegimeHMM:
@@ -38,6 +70,7 @@ class MarketRegimeHMM:
         self.min_covar = 1e-3
         self.variance_floor = 1e-10
         self.noise_scale = 1e-5
+        self.diagnostics = HMMFitDiagnostics()
 
     @staticmethod
     def _ordered_state_labels(model: object) -> dict[int, int]:
@@ -47,18 +80,15 @@ class MarketRegimeHMM:
         return {int(state): int(label) for label, state in enumerate(order)}
 
     @staticmethod
-    def _repair_transition_matrix(model: object) -> None:
-        """Repair degenerate fitted transitions before calling predict()."""
+    def _validate_transition_matrix(model: object) -> None:
+        """Reject fits with NaN, negative or zero-sum transition rows (unvisited states)."""
         transition = np.asarray(model.transmat_, dtype=float)
         if transition.ndim != 2 or transition.shape[0] != transition.shape[1]:
             raise ValueError("HMM transition matrix must be square.")
         row_sums = transition.sum(axis=1)
-        invalid = ~np.isfinite(row_sums) | (row_sums <= 0)
-        if invalid.any():
-            transition[invalid] = 1.0 / transition.shape[1]
-        valid = ~invalid
-        transition[valid] /= row_sums[valid, None]
-        model.transmat_ = transition
+        if not np.isfinite(transition).all() or (transition < 0).any() or (row_sums <= 0).any():
+            raise DegenerateTransitionError("HMM transition matrix has invalid rows.")
+        model.transmat_ = transition / row_sums[:, None]
 
     def transform(
         self,
@@ -80,11 +110,11 @@ class MarketRegimeHMM:
             )
             return np.zeros(len(returns), dtype=np.int8)
 
+        self.diagnostics = HMMFitDiagnostics()
         regimes = np.zeros(len(returns), dtype=np.int8)
         model = None
         scaler = None
         state_labels: dict[int, int] = {}
-        last_fit_end = -1
         last_fit_attempt = -self.refit_interval
 
         for timestamp in range(len(returns)):
@@ -96,7 +126,8 @@ class MarketRegimeHMM:
                         observation = scaler.transform(
                             np.array([[returns[timestamp], vols[timestamp]]])
                         )
-                        state = int(model.predict(observation)[0])
+                        with _quiet_hmmlearn_numpy_deprecation():
+                            state = int(model.predict(observation)[0])
                         regimes[timestamp] = state_labels.get(
                             state, regimes[timestamp - 1]
                         )
@@ -113,6 +144,7 @@ class MarketRegimeHMM:
                 continue
 
             last_fit_attempt = timestamp
+            self.diagnostics.attempts += 1
             try:
                 raw_variances = np.var(history, axis=0)
                 if np.any(raw_variances <= self.variance_floor):
@@ -130,24 +162,30 @@ class MarketRegimeHMM:
                     n_iter=self.n_iter,
                     random_state=self.random_state,
                 )
-                candidate.fit(scaled_history)
-                if not candidate.monitor_.converged:
-                    raise RuntimeError("GaussianHMM did not converge.")
-                self._repair_transition_matrix(candidate)
-                labels = self._ordered_state_labels(candidate)
-                state = int(candidate.predict(scaled_history[-1:].copy())[0])
+                with _quiet_hmmlearn_numpy_deprecation():
+                    candidate.fit(scaled_history)
+                    if not candidate.monitor_.converged:
+                        self.diagnostics.nonconverged += 1
+                        raise RuntimeError("GaussianHMM did not converge.")
+                    self._validate_transition_matrix(candidate)
+                    labels = self._ordered_state_labels(candidate)
+                    state = int(candidate.predict(scaled_history[-1:].copy())[0])
                 model = candidate
                 scaler = candidate_scaler
                 state_labels = labels
-                last_fit_end = timestamp
                 regimes[timestamp] = state_labels.get(state, regimes[timestamp - 1])
             except (ValueError, RuntimeError, FloatingPointError) as exc:
+                self.diagnostics.failures += 1
+                if isinstance(exc, DegenerateTransitionError):
+                    self.diagnostics.degenerate_transitions += 1
                 logger.warning(
                     f"HMM regime fit failed at position {timestamp}; "
                     f"retaining previous regime: {exc}"
                 )
                 regimes[timestamp] = regimes[timestamp - 1]
 
+        if self.diagnostics.failures:
+            logger.warning(f"HMM refit fallbacks: {self.diagnostics}")
         return regimes
 
     def add_regime(

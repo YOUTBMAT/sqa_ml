@@ -15,6 +15,20 @@ from src.labeling.barriers import (
 from src.utils.logger import logger
 
 
+def aggression_event_mask(
+    aggression: pd.Series, window: int, threshold: float
+) -> np.ndarray:
+    """Flag bars whose trailing Z-score of aggression reaches the threshold.
+
+    Uses only the current and past ``window`` bars. Windows with NaNs, too little
+    history or (near-)zero dispersion are never scored.
+    """
+    rolling = aggression.rolling(window, min_periods=window)
+    mean, std = rolling.mean(), rolling.std()
+    scale = std.where(std > 1e-12 * (1.0 + mean.abs()))
+    return ((aggression - mean) / scale).abs().ge(threshold).fillna(False).to_numpy(dtype=bool)
+
+
 class TripleBarrierLabeler:
     """Implementation of Meta-Labeling and Triple Barrier Method for financial ML."""
 
@@ -118,14 +132,9 @@ class TripleBarrierLabeler:
             aggression = pd.to_numeric(
                 pdf["aggression_delta_normalized"], errors="coerce"
             )
-            event_mean = aggression.rolling(
-                event_zscore_window, min_periods=event_zscore_window
-            ).mean()
-            event_std = aggression.rolling(
-                event_zscore_window, min_periods=event_zscore_window
-            ).std()
-            event_zscore = (aggression - event_mean) / event_std.replace(0.0, np.nan)
-            event_mask = event_zscore.abs().ge(event_z_threshold).fillna(False).to_numpy()
+            event_mask = aggression_event_mask(
+                aggression, event_zscore_window, event_z_threshold
+            )
             signals = np.where(event_mask, signals, 0)
             logger.info(
                 f"Event filter retained {int(np.count_nonzero(signals))}/"
