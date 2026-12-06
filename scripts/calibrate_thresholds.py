@@ -56,6 +56,18 @@ def evaluate(
     )
 
 
+def split_calibration_holdout(
+    bar_ts: pd.Series, scored_ts: pd.Series, holdout: float
+) -> tuple[np.ndarray, np.ndarray, pd.Timestamp]:
+    """Split the out-of-sample scored period in time into calibration and holdout bar masks."""
+    if len(scored_ts) == 0:
+        raise ValueError("No out-of-sample scored events: calibration and holdout are undefined.")
+    cutoff = scored_ts.min() + (scored_ts.max() - scored_ts.min()) * (1.0 - holdout)
+    calibration = ((bar_ts >= scored_ts.min()) & (bar_ts < cutoff)).to_numpy()
+    return calibration, (bar_ts >= cutoff).to_numpy(), cutoff
+
+
+
 def passes_calibration_gate(metrics: dict) -> bool:
     """A threshold is eligible only with PF >= 1.0 on at least 20 trades."""
     return metrics["profit_factor"] >= 1.0 and metrics["total_trades"] >= MIN_CALIBRATION_TRADES
@@ -138,9 +150,11 @@ def main() -> int:
     # Only the out-of-sample scored period is simulated; it is split in time into calibration and holdout.
     scored_ts = pd.to_datetime(df_dataset["timestamp"].to_pandas())[~np.isnan(p_y1)]
     bar_ts = pd.to_datetime(bars["timestamp"].to_pandas())
-    cutoff = scored_ts.min() + (scored_ts.max() - scored_ts.min()) * (1.0 - args.holdout)
-    calib_mask = ((bar_ts >= scored_ts.min()) & (bar_ts < cutoff)).to_numpy()
-    hold_mask = (bar_ts >= cutoff).to_numpy()
+    if len(scored_ts) == 0:
+        logger.error("Walk-forward produced no out-of-sample scores; holdout was not executed.")
+        write_result(args.result_json, {"status": "rejected", "reason": "no_oos_scores", "holdout_status": "not_executed"})
+        return 2 if args.require_positive_holdout else 0
+    calib_mask, hold_mask, cutoff = split_calibration_holdout(bar_ts, scored_ts, args.holdout)
 
     print("\n" + "=" * 90)
     print(f"  THRESHOLD CALIBRATION ({args.symbol} | {args.timeframe}) | calibration period until {cutoff:%Y-%m-%d}")

@@ -273,12 +273,9 @@ class QuantModelTrainer:
         preds_class = self.model.predict(X)
 
         acc = accuracy_score(y, preds_class)
-        loss = log_loss(y, preds_proba)
-        
-        try:
-            auc = roc_auc_score(y, preds_proba[:, 1])
-        except Exception:
-            auc = 0.0
+        loss = log_loss(y, preds_proba, labels=[0, 1]) if preds_proba.shape[1] == 2 else float("nan")
+        # Undefined (single-class) AUC is reported as NaN, never as a plausible-looking score.
+        auc = roc_auc_score(y, preds_proba[:, 1]) if y.nunique() > 1 else float("nan")
 
         metrics = {
             "accuracy": float(acc),
@@ -316,7 +313,7 @@ class QuantModelTrainer:
     @staticmethod
     def oos_roc_auc(df: pl.DataFrame, oos_probs: np.ndarray, target_col: str = "target_label") -> float:
         """ROC AUC over the rows that were actually scored out-of-sample (NaN when undefined)."""
-        scored = ~np.isnan(oos_probs[:, 1])
+        scored = ~np.isnan(oos_probs[:, 1]) & df[target_col].is_not_null().to_numpy()
         y_true = df[target_col].to_numpy()[scored]
         if scored.sum() == 0 or len(np.unique(y_true)) < 2:
             return float("nan")
@@ -336,13 +333,22 @@ class QuantModelTrainer:
         from src.validation.cross_validation import PurgedGroupTimeSeriesSplit
 
         cv = PurgedGroupTimeSeriesSplit(n_splits=n_splits, pct_embargo=pct_embargo)
-        pdf = df.to_pandas()
+        full = df.to_pandas()
 
-        # Rows never scored out-of-sample (the first fold has no training history) stay NaN
-        oos_probs = np.full((len(df), 2), np.nan)
+        # Rows never scored out-of-sample stay NaN: the first fold has no history, and unresolved
+        # rows (null label, null t1 or null features) are excluded from CV and never scored.
+        oos_probs = np.full((len(full), 2), np.nan)
+        required = [column for column in feature_cols + [target_col, "t1"] if column in full.columns]
+        eligible = np.flatnonzero(full[required].notna().all(axis=1).to_numpy())
+        if len(eligible) < len(full):
+            logger.warning(f"{len(full) - len(eligible)} unresolved rows excluded from walk-forward scoring.")
+        pdf = full.iloc[eligible].reset_index(drop=True)
 
         for fold, (train_idx, test_idx) in enumerate(cv.split(pdf)):
             if len(train_idx) == 0 or len(test_idx) == 0:
+                continue
+            if pdf[target_col].iloc[train_idx].nunique() < 2:
+                logger.warning(f"Fold {fold + 1}: training labels have a single class; fold left unscored.")
                 continue
 
             fold_trainer = QuantModelTrainer()
@@ -360,9 +366,15 @@ class QuantModelTrainer:
                 target_col=target_col,
                 weight_col=weight_col,
             )
-            oos_probs[test_idx] = fold_trainer.predict_proba(pl.from_pandas(pdf.iloc[test_idx]), feature_cols=feature_cols)
+            oos_probs[eligible[test_idx]] = fold_trainer.predict_proba(
+                pl.from_pandas(pdf.iloc[test_idx]), feature_cols=feature_cols
+            )
             if fold_trainer.model.get_params() != self.model.get_params():
                 self.model = clone(fold_trainer.model)
 
-        logger.success("Walk-Forward OOS binary probability predictions completed.")
+        scored = int((~np.isnan(oos_probs[:, 1])).sum())
+        if scored == 0:
+            logger.warning("Walk-Forward produced no out-of-sample predictions.")
+        else:
+            logger.success(f"Walk-Forward OOS binary probability predictions completed ({scored}/{len(full)} scored).")
         return oos_probs
