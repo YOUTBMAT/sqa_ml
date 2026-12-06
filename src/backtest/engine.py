@@ -1,4 +1,4 @@
-"""Continuous hourly backtesting engine sharing the labeling triple barrier (1.5x ATR TP / 1.0x ATR SL / 24h limit)."""
+"""Continuous backtesting engine sharing the labeling triple barrier (1.5x ATR TP / 1.0x ATR SL / configurable time barrier)."""
 
 import numpy as np
 import pandas as pd

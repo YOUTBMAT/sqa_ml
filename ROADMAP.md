@@ -48,6 +48,24 @@ O engine e o runner recusam qualquer modo diferente de PAPER; o caminho CCXT de 
 
 ## Critérios de promoção do modelo
 
-O autotrain exige um threshold que alcance PF de calibração ≥ 1,0 com ao menos 20 trades. Além disso, o holdout temporal deve ter PF > 1,0 e retorno positivo. Se qualquer etapa falhar, não substitui modelo/metadata/features selecionadas de produção e deixa `models/saved/autotrain_safety_lock.json` ativo.
+Aplicado hoje (`scripts/calibrate_thresholds.py`, `scripts/autotrain.py`): calibração com PF >= 1,0 e >= 20 trades; holdout executado uma única vez, só após calibração elegível; holdout com PF > 1,0 e retorno > 0. `holdout_status` é `not_executed` (sem threshold elegível), `executed_failed` ou `executed_passed`; só `executed_passed` com `status = approved` promove. Caso contrário o lock de segurança permanece ativo.
 
 Esses critérios operacionais são um gate mínimo, não evidência de robustez estatística. A aprovação futura para LIVE exige auditoria específica, validação fora da amostra adicional, custos/slippage realistas, estabilidade por regime e autorização explícita; a trava LIVE permanece vigente.
+
+## Pendências em aberto (não aplicadas no código)
+
+Critérios estatísticos ainda NÃO exigidos para promoção:
+
+- Intervalos de confiança (por exemplo bootstrap) para PF e retorno de calibração e holdout.
+- Robustez por subperíodo e por regime de mercado.
+- Sensibilidade a taxas e slippage (varrer `--fee-rate` e `--slippage` de `scripts/run_backtest.py` e exigir PF > 1 no cenário pior).
+- Número mínimo de trades no holdout (hoje o mínimo de 20 vale só na calibração).
+
+Itens que dependem de dados reais da exchange e por isso seguem abertos, sem resultado registrado:
+
+- **Benchmark em ~105 mil candles (item 16 do #2):** medir tempo e memória de `scripts/generate_features.py`, `scripts/build_dataset.py` e `scripts/calibrate_thresholds.py` em ETH/USDT 5m (cerca de 365 dias, ~105 mil candles de `run_collector.py --days 365`), por exemplo com `/usr/bin/time -v` em Linux, e registrar o resultado aqui.
+- **Simetria do sinal do Z-score (item 7 do #2):** `aggression_event_mask` (`src/labeling/triple_barrier.py`) usa |Z|, então o filtro não distingue sinal por construção. Com os mesmos candles, medir a distribuição do Z com sinal nos eventos e o balanço LONG/SHORT do sinal primário entre eventos filtrados, e verificar se a seleção favorece um lado. Registrar as contagens reais; não assumir simetria.
+
+## Timeframe
+
+O padrão do código é 5m (`settings.DEFAULT_TIMEFRAME`): barreira temporal de 36 barras (3h), janela de volatilidade de 60 barras e filtro de eventos com |Z| >= 1,5 em janela de 60. Os resultados 12h/24h/48h e os números de PF/AUC citados acima vêm de experimentos anteriores e não foram reexecutados em 5m.

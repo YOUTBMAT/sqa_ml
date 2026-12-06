@@ -6,6 +6,7 @@ import sys
 import time
 from datetime import datetime, timezone, timedelta
 
+from config.settings import settings
 from src.data.database import init_db
 from src.data.collectors.crypto import CryptoCollector
 from src.data.collectors.stocks import StockCollector
@@ -25,8 +26,8 @@ async def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="5m",
-        help="Candle timeframe (e.g., 1m, 1h, 1d)",
+        default=settings.DEFAULT_TIMEFRAME,
+        help="Candle timeframe (e.g., 5m, 1h, 1d)",
     )
     parser.add_argument(
         "--asset-class",

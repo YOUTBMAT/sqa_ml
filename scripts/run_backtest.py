@@ -1,4 +1,4 @@
-"""CLI script for running continuous hourly backtests of the 2-stage meta-labeling strategy."""
+"""CLI script for running continuous backtests of the 2-stage meta-labeling strategy."""
 
 import argparse
 import sys
@@ -17,10 +17,10 @@ from src.utils.logger import logger
 
 
 def main() -> None:
-    """Parse CLI arguments and execute the continuous hourly backtest."""
-    parser = argparse.ArgumentParser(description="SQA-ML Continuous Hourly Backtest CLI")
+    """Parse CLI arguments and execute the continuous backtest."""
+    parser = argparse.ArgumentParser(description="SQA-ML Continuous Backtest CLI")
     parser.add_argument("--symbol", type=str, default=settings.SYMBOLS[0], help="Asset symbol (e.g., ETH/USDT)")
-    parser.add_argument("--timeframe", type=str, default="5m", help="Candle timeframe (e.g., 5m, 1h)")
+    parser.add_argument("--timeframe", type=str, default=settings.DEFAULT_TIMEFRAME, help="Candle timeframe (e.g., 5m, 1h)")
     parser.add_argument(
         "--mode", type=str, choices=["standard", "walk-forward"], default="walk-forward",
         help="walk-forward: out-of-sample probabilities only. standard: saved model on its own training data (in-sample)",
@@ -32,7 +32,7 @@ def main() -> None:
     parser.add_argument("--export", action="store_true", help="Export the trade list to Parquet")
     args = parser.parse_args()
 
-    logger.info("=== INITIALIZING SQA-ML CONTINUOUS HOURLY BACKTEST CLI ===")
+    logger.info("=== INITIALIZING SQA-ML CONTINUOUS BACKTEST CLI ===")
 
     bars = FeatureStorage().load_features(args.symbol, args.timeframe)
     df_dataset = DatasetBuilder().load_or_build(args.symbol, args.timeframe)
@@ -60,7 +60,7 @@ def main() -> None:
     metrics = PerformanceMetrics.calculate_metrics(trades, args.initial_capital, PerformanceMetrics.span_years(bar_ts))
 
     print("\n" + "=" * 55)
-    print(f"  SQA-ML CONTINUOUS HOURLY BACKTEST ({args.mode.upper()})")
+    print(f"  SQA-ML CONTINUOUS BACKTEST ({args.mode.upper()})")
     print(f"  Asset: {args.symbol} | Timeframe: {args.timeframe} | Threshold: {args.threshold}")
     print("=" * 55)
     for k, v in metrics.items():

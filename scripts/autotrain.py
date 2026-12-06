@@ -14,6 +14,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from config.settings import settings
 from src.data.collectors.crypto import CryptoCollector
 from src.features.pipeline import FeaturePipeline
 from src.features.storage import FeatureStorage
@@ -159,7 +160,7 @@ def promote_staged_model(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Safely retrain and calibrate the SQA-ML model")
     parser.add_argument("--symbol", type=str, default="ETH/USDT")
-    parser.add_argument("--timeframe", type=str, default="5m")
+    parser.add_argument("--timeframe", type=str, default=settings.DEFAULT_TIMEFRAME)
     parser.add_argument("--days", type=int, default=365, help="Recent candle history to download")
     parser.add_argument("--exchange", type=str, default="binance")
     args = parser.parse_args()
