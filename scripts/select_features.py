@@ -1,14 +1,13 @@
 """Select positive-MDA model features using purged walk-forward OOS folds."""
 
 import argparse
-import json
 from pathlib import Path
 
 import pandas as pd
 
 from config.settings import settings
 from src.data.dataset import DatasetBuilder
-from src.features.selection import PurgedFeatureSelector
+from src.features.selection import PurgedFeatureSelector, save_selected_features, split_by_mda
 from src.models.trainer import QuantModelTrainer
 from src.validation.cross_validation import PurgedGroupTimeSeriesSplit
 
@@ -83,8 +82,7 @@ def main() -> None:
     print("\n--- PURGED WALK-FORWARD MDA RANKING ---")
     print(scores[["feature", "mean_mda", "std_mda", "folds"]].to_string(index=False))
 
-    selected = scores.loc[scores["mean_mda"] > 0.0, "feature"].tolist()
-    eliminated = scores.loc[scores["mean_mda"] <= 0.0, "feature"].tolist()
+    selected, eliminated = split_by_mda(scores)
     if not selected:
         raise RuntimeError(
             "MDA did not identify any positive-importance features; selection file was not changed."
@@ -93,7 +91,7 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(selected, indent=2) + "\n", encoding="utf-8")
     print(f"\nSelected {len(selected)} of {len(feature_cols)} active features: {args.output}")
-    print("Eliminated (mean MDA <= 0): " + (", ".join(eliminated) if eliminated else "none"))
+    print("Eliminated (mean MDA <= 0 or undefined): " + (", ".join(eliminated) if eliminated else "none"))
 
 
 if __name__ == "__main__":

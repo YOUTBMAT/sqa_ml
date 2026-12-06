@@ -1,6 +1,9 @@
 """Purged walk-forward mean-decrease-accuracy feature selection."""
 
+import json
+import os
 from collections.abc import Iterable
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -30,6 +33,8 @@ class PurgedFeatureSelector:
         """
         if not isinstance(X, pd.DataFrame):
             raise TypeError("X must be a pandas DataFrame with named feature columns.")
+        if not X.columns.is_unique:
+            raise ValueError("X feature names must be unique.")
         if X.empty or len(X.columns) == 0:
             raise ValueError("X must contain at least one row and one feature.")
         y_values = np.asarray(y).reshape(-1)
@@ -126,3 +131,19 @@ class PurgedFeatureSelector:
         if len(positive_indices) != 1:
             raise ValueError("MDA requires a binary classifier with positive class label 1.")
         return np.asarray(probabilities)[:, positive_indices[0]]
+
+
+def split_by_mda(scores: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Split a ranking into (selected, eliminated); only strictly positive mean MDA is kept."""
+    keep = scores["mean_mda"] > 0.0  # NaN compares False, so undefined scores are eliminated
+    return scores.loc[keep, "feature"].tolist(), scores.loc[~keep, "feature"].tolist()
+
+
+def save_selected_features(features: list[str], path: Path) -> None:
+    """Atomically persist the selected feature list; an existing file is never emptied."""
+    if not features:
+        raise ValueError("No features to save; existing selection file left unchanged.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(features, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)

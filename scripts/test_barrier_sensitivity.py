@@ -198,7 +198,7 @@ def main() -> None:
     from src.utils.logger import logger
 
     parser.add_argument("--symbol", type=str, default=settings.SYMBOLS[0])
-    parser.add_argument("--timeframe", type=str, default="1h")
+    parser.add_argument("--timeframe", type=str, default=settings.DEFAULT_TIMEFRAME)
     args = parser.parse_args()
 
     logger.info(

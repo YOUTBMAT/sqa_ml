@@ -202,14 +202,19 @@ class QuantModelTrainer:
         )
         configured = settings.MODEL_FEATURES
         if path.exists():
-            with path.open(encoding="utf-8") as feature_file:
-                selected = json.load(feature_file)
+            try:
+                with path.open(encoding="utf-8") as feature_file:
+                    selected = json.load(feature_file)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path} is not valid JSON: {exc}") from exc
             if not isinstance(selected, list) or not all(
                 isinstance(feature, str) for feature in selected
             ):
                 raise ValueError(f"{path} must contain a JSON array of feature names.")
             if not selected:
                 raise ValueError(f"{path} does not contain any selected features.")
+            if len(set(selected)) != len(selected):
+                raise ValueError(f"{path} contains duplicate feature names.")
             configured = selected
         missing = [feature for feature in configured if feature not in available_cols]
         if missing:
