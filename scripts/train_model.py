@@ -25,8 +25,8 @@ def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="5m",
-        help="Candle timeframe (e.g., 1h, 1d)",
+        default=settings.DEFAULT_TIMEFRAME,
+        help="Candle timeframe (e.g., 5m, 1h, 1d)",
     )
     parser.add_argument("--models-dir", type=str, default="models/saved")
     parser.add_argument("--selected-features", type=str, default=None)

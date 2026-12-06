@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import text
 
+from config.settings import settings
 from src.data.database import init_db, get_db_session
 from src.features.pipeline import FeaturePipeline
 from src.features.storage import FeatureStorage
@@ -78,8 +79,8 @@ def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="5m",
-        help="Candle timeframe (e.g., 1m, 1h, 1d)",
+        default=settings.DEFAULT_TIMEFRAME,
+        help="Candle timeframe (e.g., 5m, 1h, 1d)",
     )
     parser.add_argument(
         "--d-value",

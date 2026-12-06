@@ -1,4 +1,4 @@
-"""CLI script for calibrating the meta-label probability threshold on continuous hourly bars.
+"""CLI script for calibrating the meta-label probability threshold on continuous bars.
 
 Thresholds are chosen on the first part of the out-of-sample period and then evaluated once on the
 remaining holdout, so the reported result is not the best of a grid search.
@@ -117,7 +117,7 @@ def main() -> int:
     """Parse CLI arguments and run threshold calibration with a time holdout."""
     parser = argparse.ArgumentParser(description="SQA-ML Threshold Calibration")
     parser.add_argument("--symbol", type=str, default=settings.SYMBOLS[0], help="Asset symbol (e.g., ETH/USDT)")
-    parser.add_argument("--timeframe", type=str, default="5m", help="Candle timeframe (e.g., 5m, 1h)")
+    parser.add_argument("--timeframe", type=str, default=settings.DEFAULT_TIMEFRAME, help="Candle timeframe (e.g., 5m, 1h)")
     parser.add_argument("--holdout", type=float, default=0.3, help="Fraction of the scored period kept for the final check")
     parser.add_argument("--models-dir", type=str, default="models/saved")
     parser.add_argument("--result-json", type=str, default=None)

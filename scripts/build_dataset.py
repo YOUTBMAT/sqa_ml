@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from config.settings import settings
 from src.data.dataset import DatasetBuilder
 from src.utils.logger import logger
 
@@ -20,7 +21,7 @@ def main() -> None:
     parser.add_argument(
         "--timeframe",
         type=str,
-        default="5m",
+        default=settings.DEFAULT_TIMEFRAME,
         help="Candle timeframe (e.g., 5m, 1h, 1d)",
     )
     parser.add_argument(
