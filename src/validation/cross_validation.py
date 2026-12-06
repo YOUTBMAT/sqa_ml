@@ -51,6 +51,8 @@ class PurgedGroupTimeSeriesSplit:
 
         if t0.isna().any() or t1.isna().any():
             raise ValueError("Cross-validation timestamps cannot contain NaT.")
+        if (t1 < t0).any():
+            raise ValueError("Cross-validation t1 cannot precede its event timestamp.")
         if not t0.is_monotonic_increasing:
             raise ValueError("Cross-validation input must be sorted by timestamp.")
         if t0.duplicated().any():
@@ -87,6 +89,10 @@ class PurgedGroupTimeSeriesSplit:
                 embargo_delta = (test_end - test_start) * self.pct_embargo
                 embargo_start = test_start - embargo_delta
                 train_idx = train_idx[t0.iloc[train_idx].to_numpy() < embargo_start]
+
+            if len(train_idx) == 0:
+                logger.warning(f"Fold {i+1}: no training samples remain after purge/embargo. Skipping fold.")
+                continue
 
             logger.info(
                 f"Fold {i+1}/{self.n_splits}: Test size = {len(test_idx)}, "
