@@ -5,8 +5,36 @@ import numpy as np
 from src.utils.logger import logger
 
 
+_MAX_GRID_BARS = 5_000_000
+
+
 class SampleWeights:
-    """Class for computing sample concurrency, uniqueness, and return-weighted sample weights."""
+    """Class for computing sample concurrency, uniqueness, and return-weighted sample weights.
+
+    Event lifespans are inclusive on both ends: an event is active on every
+    grid timestamp ``ts`` with ``t0 <= ts <= t1``. Concurrency and uniqueness
+    must be measured on the full bar grid, not on event timestamps only,
+    because after event sampling the events are sparse and overlap between
+    them would otherwise be under-counted.
+    """
+
+    @staticmethod
+    def event_bar_grid(barrier_events: pd.DataFrame) -> pd.DatetimeIndex:
+        """Rebuild a regular bar grid spanning all events when the raw bars are unavailable.
+
+        The step is the greatest common divisor of every t0/t1 offset, which
+        equals the bar duration for bar-aligned events.
+        """
+        starts = pd.DatetimeIndex(barrier_events.index)
+        ends = pd.DatetimeIndex(pd.to_datetime(barrier_events["t1"].dropna()))
+        points = starts.append(ends)
+        origin = points.min()
+        offsets = np.asarray((points - origin).total_seconds(), dtype=float)
+        step = int(np.gcd.reduce(np.rint(offsets).astype(np.int64)))
+        span = int(offsets.max())
+        if step < 1 or span // step > _MAX_GRID_BARS:
+            raise ValueError("Event timestamps are not aligned to a regular bar grid.")
+        return pd.date_range(origin, points.max(), freq=pd.Timedelta(seconds=step))
 
     @staticmethod
     def get_num_co_events(close_idx: pd.DatetimeIndex, barrier_events: pd.DataFrame) -> pd.Series:
@@ -73,7 +101,8 @@ class SampleWeights:
         )
         result[(counts > 0) & (sums == 0)] = 1.0
         result[~valid] = 1.0
-        return pd.Series(result, index=barrier_events.index).fillna(1.0)
+        # Prefix-sum differences drift by ~1e-14; uniqueness is a probability.
+        return pd.Series(np.minimum(result, 1.0), index=barrier_events.index).fillna(1.0)
 
     @classmethod
     def get_sample_weights(

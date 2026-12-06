@@ -76,9 +76,11 @@ class DatasetBuilder:
 
         # Compute raw weights only. Their normalization is performed by the
         # trainer after each walk-forward split has selected its train window.
-        event_idx = pd.DatetimeIndex(pd.to_datetime(pdf.index))
+        bar_idx = pd.DatetimeIndex(
+            pd.to_datetime(df_features["timestamp"].to_pandas())
+        ).sort_values()
         barrier_events = pd.DataFrame({"t1": pd.to_datetime(pdf["t1"])}, index=pdf.index)
-        num_co = SampleWeights.get_num_co_events(event_idx, barrier_events)
+        num_co = SampleWeights.get_num_co_events(bar_idx, barrier_events)
         uniqueness = SampleWeights.get_sample_uniqueness(barrier_events, num_co)
         pdf["sample_uniqueness"] = uniqueness
         pdf["sample_weight"] = SampleWeights.get_sample_weights(
