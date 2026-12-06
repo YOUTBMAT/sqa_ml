@@ -16,10 +16,9 @@ class ExecutionEngine:
         mode: str = "PAPER",
         load_saved_state: bool = True,
         state_dir: str = "data/paper",
-        is_paper: bool | None = None,
         portfolio_manager: PortfolioManager | None = None,
     ) -> None:
-        self.mode = "PAPER" if is_paper is True else mode.upper()
+        self.mode = mode.upper()
         if self.mode != "PAPER":
             raise RuntimeError("ExecutionEngine only permits PAPER mode; LIVE execution is disabled.")
         self.portfolio_manager = portfolio_manager or PortfolioManager()
@@ -29,7 +28,6 @@ class ExecutionEngine:
             state_dir=state_dir,
             portfolio_manager=self.portfolio_manager,
         )
-        self.exchange = None
         self.order_fsms: dict[str, OrderFSM] = {}
 
     async def __aenter__(self) -> "ExecutionEngine":

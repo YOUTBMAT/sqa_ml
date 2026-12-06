@@ -113,15 +113,21 @@ def test_paper_short_pnl_symmetry(tmp_path) -> None:
     assert not trader.has_open_position("ETH/USDT")
 
 
-def test_paper_execution_engine_does_not_initialize_ccxt(tmp_path) -> None:
-    engine = ExecutionEngine(mode="LIVE", is_paper=True, load_saved_state=False, state_dir=str(tmp_path))
+def test_paper_execution_engine_has_no_exchange_client(tmp_path) -> None:
+    engine = ExecutionEngine(mode="paper", load_saved_state=False, state_dir=str(tmp_path))
     assert engine.mode == "PAPER"
-    assert engine.exchange is None
+    assert not hasattr(engine, "exchange")
+
+
+def test_execution_engine_has_no_paper_override_for_live(tmp_path) -> None:
+    with pytest.raises(TypeError):
+        ExecutionEngine(mode="LIVE", is_paper=True, load_saved_state=False, state_dir=str(tmp_path))
 
 
 def test_execution_engine_rejects_live_mode(tmp_path) -> None:
-    with pytest.raises(RuntimeError, match="LIVE execution is disabled"):
-        ExecutionEngine(mode="LIVE", load_saved_state=False, state_dir=str(tmp_path))
+    for mode in ("LIVE", "live", "TESTNET", ""):
+        with pytest.raises(RuntimeError, match="LIVE execution is disabled"):
+            ExecutionEngine(mode=mode, load_saved_state=False, state_dir=str(tmp_path))
 
 
 def test_stop_loss_gap_slippage(tmp_path) -> None:

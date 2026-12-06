@@ -51,6 +51,51 @@ def test_order_fsm_rejects_invalid_transition() -> None:
         fsm.transition_to(OrderState.OPEN)
 
 
+def test_order_fsm_cancel_path_ends_in_canceled() -> None:
+    fsm = OrderFSM("order-5", "ETH/USDT", "buy", 1.0)
+    fsm.transition_to(OrderState.OPEN)
+    fsm.transition_to(OrderState.CANCELING, "user cancel")
+    fsm.transition_to(OrderState.CANCELED, "cancel confirmed")
+
+    assert fsm.is_terminal()
+    assert not fsm.is_active()
+    with pytest.raises(InvalidStateTransitionError):
+        fsm.transition_to(OrderState.FILLED)
+
+
+@pytest.mark.parametrize("terminal", [s for s in OrderState if OrderFSM.TRANSITIONS[s] == frozenset()])
+@pytest.mark.parametrize("target", list(OrderState))
+def test_order_fsm_terminal_states_allow_no_transition(terminal: OrderState, target: OrderState) -> None:
+    fsm = OrderFSM("order-6", "ETH/USDT", "buy", 1.0, state=terminal)
+
+    with pytest.raises(InvalidStateTransitionError):
+        fsm.transition_to(target)
+    assert fsm.state is terminal
+
+
+def test_order_fsm_terminal_set_matches_transition_table() -> None:
+    for state in OrderState:
+        fsm = OrderFSM("o", "ETH/USDT", "buy", 1.0, state=state)
+        assert fsm.is_terminal() == (OrderFSM.TRANSITIONS[state] == frozenset())
+        assert fsm.is_active() != fsm.is_terminal()
+
+
+def test_order_fsm_rejects_raw_string_state() -> None:
+    fsm = OrderFSM("order-7", "ETH/USDT", "buy", 1.0)
+
+    with pytest.raises(InvalidStateTransitionError):
+        fsm.transition_to("FILLED")  # type: ignore[arg-type]
+    assert fsm.state is OrderState.PENDING_SUBMIT
+
+
+def test_order_fsm_from_dict_rejects_unknown_state() -> None:
+    data = OrderFSM("order-8", "ETH/USDT", "buy", 1.0).to_dict()
+    data["state"] = "DONE"
+
+    with pytest.raises(ValueError):
+        OrderFSM.from_dict(data)
+
+
 def test_order_fsm_serialization_round_trip() -> None:
     fsm = OrderFSM("order-4", "ETH/USDT", "sell", 2.0, 3000.0)
     fsm.transition_to(OrderState.OPEN)
