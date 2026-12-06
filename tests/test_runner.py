@@ -233,3 +233,7 @@ async def test_drift_check_error_enables_protective_mode(
 
     assert runner.protective_mode["ETH/USDT"] is True
     runner.model_storage.load_model.assert_not_called()
+@pytest.mark.parametrize("mode", ["LIVE", "live", "TESTNET", ""])
+def test_bot_runner_rejects_non_paper_modes(mode: str) -> None:
+    with pytest.raises(RuntimeError, match="LIVE execution is disabled"):
+        BotRunner(symbols=["ETH/USDT"], mode=mode)

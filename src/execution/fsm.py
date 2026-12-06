@@ -14,6 +14,7 @@ class OrderState(str, Enum):
     PARTIALLY_FILLED = "PARTIALLY_FILLED"
     FILLED = "FILLED"
     CANCELING = "CANCELING"
+    CANCELED = "CANCELED"
     EXPIRED = "EXPIRED"
     REJECTED = "REJECTED"
     FAILED = "FAILED"
@@ -64,8 +65,14 @@ class OrderFSM:
             }
         ),
         OrderState.CANCELING: frozenset(
-            {OrderState.FILLED, OrderState.EXPIRED, OrderState.FAILED}
+            {
+                OrderState.FILLED,
+                OrderState.CANCELED,
+                OrderState.EXPIRED,
+                OrderState.FAILED,
+            }
         ),
+        OrderState.CANCELED: frozenset(),
         OrderState.FILLED: frozenset(),
         OrderState.EXPIRED: frozenset(),
         OrderState.REJECTED: frozenset(),
@@ -84,9 +91,13 @@ class OrderFSM:
 
     def transition_to(self, new_state: OrderState, reason: str = "") -> None:
         """Move the order to a valid next state and append an audit record."""
-        if new_state not in self.TRANSITIONS[self.state]:
+        if (
+            not isinstance(new_state, OrderState)
+            or new_state not in self.TRANSITIONS[self.state]
+        ):
             raise InvalidStateTransitionError(
-                f"Invalid order transition {self.state.value} -> {new_state.value} "
+                f"Invalid order transition {self.state.value} -> "
+                f"{getattr(new_state, 'value', new_state)} "
                 f"for order {self.order_id}."
             )
         self.state = new_state
@@ -100,21 +111,11 @@ class OrderFSM:
 
     def is_terminal(self) -> bool:
         """Return whether this order can no longer transition."""
-        return self.state in {
-            OrderState.FILLED,
-            OrderState.EXPIRED,
-            OrderState.REJECTED,
-            OrderState.FAILED,
-        }
+        return not self.TRANSITIONS[self.state]
 
     def is_active(self) -> bool:
         """Return whether the order is awaiting completion or cancellation."""
-        return self.state in {
-            OrderState.PENDING_SUBMIT,
-            OrderState.OPEN,
-            OrderState.PARTIALLY_FILLED,
-            OrderState.CANCELING,
-        }
+        return not self.is_terminal()
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the FSM for persistence alongside the order record."""
