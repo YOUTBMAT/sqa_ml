@@ -147,3 +147,28 @@ def test_pipeline_execution() -> None:
     for col in expected_cols:
         null_count = result_df[col].null_count()
         assert null_count == 0, f"Found {null_count} null values in feature column '{col}'"
+
+
+def test_model_feature_candidates_are_produced_by_the_pipeline() -> None:
+    """Collect, rebuild and runner all use FeaturePipeline; candidates must exist in its output."""
+    from config.settings import settings
+
+    rng = np.random.default_rng(2)
+    n = 900
+    close = 100.0 + np.cumsum(rng.normal(0, 0.5, n))
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    df = pl.DataFrame(
+        {
+            "timestamp": [start + timedelta(minutes=5 * i) for i in range(n)],
+            "open": close,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": rng.uniform(50, 150, n),
+            "taker_buy_base_volume": rng.uniform(20, 80, n),
+        }
+    )
+    columns = set(FeaturePipeline().run(df).columns)
+    missing = [f for f in settings.MODEL_FEATURES if f not in columns]
+    assert not missing
+    assert {"rsi_14", "ema_200_dist", "bb_percent_b"} <= set(settings.MODEL_FEATURES)
