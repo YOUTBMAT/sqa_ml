@@ -120,7 +120,7 @@ class TradeExitEnv(gym.Env[np.ndarray, int]):
             raise ValueError("action must be 0 (Hold) or 1 (Close).")
 
         current_pnl = self._rows[self._index]["pnl_pct"]
-        close_reward = current_pnl - self.fee_rate
+        close_reward = current_pnl - self._previous_pnl - self.fee_rate
         if action == 1:
             self._terminated = True
             return self._observation(), float(close_reward), True, False, {
