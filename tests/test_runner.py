@@ -157,3 +157,79 @@ async def test_active_autotrain_lock_skips_feature_pipeline(
     mock_collector_cls.assert_not_called()
     engine.paper_trader.update_positions.assert_not_called()
     pipeline_run.assert_not_called()
+
+
+def _drift_runner(tmp_path, monkeypatch):
+    lock_path = tmp_path / "autotrain_safety_lock.json"
+    monkeypatch.setattr("src.execution.runner.AUTOTRAIN_SAFETY_LOCK_PATH", lock_path)
+    runner = BotRunner(symbols=["ETH/USDT"], timeframe="5m")
+    runner.feature_pipeline.run = MagicMock(
+        return_value=pl.DataFrame(
+            {
+                "vol_parkinson": [0.1] * 100,
+                "frac_diff_close": [1.0] * 100,
+                "vwap_dist": [0.0] * 100,
+                "rsi_adaptive": [50.0] * 100,
+            }
+        )
+    )
+    runner.model_storage = MagicMock()
+    return runner
+
+
+def _closed_bars() -> pl.DataFrame:
+    ts = datetime.now(timezone.utc) - timedelta(minutes=10)
+    return pl.DataFrame(
+        {
+            "timestamp": [ts - timedelta(minutes=5), ts],
+            "open": [100.0, 100.0],
+            "high": [101.0, 101.0],
+            "low": [99.0, 99.0],
+            "close": [100.0, 100.0],
+            "volume": [10.0, 10.0],
+        }
+    )
+
+
+@pytest.mark.asyncio
+@patch("src.execution.runner.CryptoCollector")
+async def test_missing_reference_enables_protective_mode_and_is_not_cached(
+    mock_collector_cls: MagicMock, tmp_path, monkeypatch
+) -> None:
+    mock_collector_cls.return_value.__aenter__.return_value.fetch_ohlcv_historical = AsyncMock(
+        return_value=_closed_bars()
+    )
+    runner = _drift_runner(tmp_path, monkeypatch)
+    runner.feature_storage = MagicMock()
+    runner.feature_storage.load_features.return_value = pl.DataFrame()
+    engine = MagicMock()
+    engine.paper_trader.has_open_position.return_value = False
+    engine.place_order = AsyncMock()
+
+    await runner._process_symbol("ETH/USDT", engine)
+
+    assert runner.protective_mode["ETH/USDT"] is True
+    assert "ETH/USDT" not in runner.drift_reference_cache
+    runner.model_storage.load_model.assert_not_called()
+    engine.place_order.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch("src.execution.runner.CryptoCollector")
+async def test_drift_check_error_enables_protective_mode(
+    mock_collector_cls: MagicMock, tmp_path, monkeypatch
+) -> None:
+    mock_collector_cls.return_value.__aenter__.return_value.fetch_ohlcv_historical = AsyncMock(
+        return_value=_closed_bars()
+    )
+    runner = _drift_runner(tmp_path, monkeypatch)
+    runner.drift_reference_cache["ETH/USDT"] = pl.DataFrame(
+        {name: [float("nan")] * 5 for name in ("vol_parkinson", "frac_diff_close", "vwap_dist", "rsi_adaptive")}
+    )
+    engine = MagicMock()
+    engine.paper_trader.has_open_position.return_value = False
+
+    await runner._process_symbol("ETH/USDT", engine)
+
+    assert runner.protective_mode["ETH/USDT"] is True
+    runner.model_storage.load_model.assert_not_called()

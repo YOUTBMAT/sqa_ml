@@ -188,7 +188,8 @@ class BotRunner:
         reference = self.drift_reference_cache.get(symbol)
         if reference is None:
             reference = self.feature_storage.load_features(symbol, self.timeframe)
-            self.drift_reference_cache[symbol] = reference
+            if not reference.is_empty():  # retry next candle once a reference exists
+                self.drift_reference_cache[symbol] = reference
 
         missing_live_features = [
             feature for feature in CRITICAL_DRIFT_FEATURES if feature not in df_features.columns

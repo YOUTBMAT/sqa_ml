@@ -34,7 +34,9 @@ class DataDriftDetector:
         quantiles = np.linspace(0.0, 1.0, num_bins + 1)
         edges = np.unique(np.quantile(expected_values, quantiles))
         if edges.size == 1:
-            edges = np.array([-np.inf, np.inf])
+            # Constant reference: isolate its single value so any shift registers.
+            value = edges[0]
+            edges = np.array([-np.inf, value, np.nextafter(value, np.inf), np.inf])
         else:
             edges[0] = -np.inf
             edges[-1] = np.inf
