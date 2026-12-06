@@ -4,10 +4,13 @@ from pathlib import Path
 import pandas as pd
 import polars as pl
 from config.settings import settings
+from src.data.parquet_io import read_parquet_safe, write_parquet_atomic
 from src.features.storage import FeatureStorage
 from src.labeling.triple_barrier import TripleBarrierLabeler
 from src.labeling.sample_weights import SampleWeights
 from src.utils.logger import logger
+
+DATASET_REQUIRED_COLUMNS = ["timestamp", "t1", "sample_weight"]
 
 
 class DatasetBuilder:
@@ -108,18 +111,17 @@ class DatasetBuilder:
         filepath = self._get_dataset_filepath(symbol, timeframe)
         logger.info(f"Saving dataset with {len(df)} samples to {filepath}...")
 
-        df.write_parquet(filepath, compression="snappy")
+        write_parquet_atomic(df, filepath, DATASET_REQUIRED_COLUMNS)
         logger.success(f"Successfully saved dataset to {filepath}")
         return filepath
 
     def load_dataset(self, symbol: str, timeframe: str) -> pl.DataFrame:
         """Load persisted training dataset from Apache Parquet file."""
         filepath = self._get_dataset_filepath(symbol, timeframe)
-        if not filepath.exists():
-            logger.warning(f"Dataset file not found at {filepath}")
-            return pl.DataFrame()
-
         logger.info(f"Loading dataset from {filepath}...")
-        df = pl.read_parquet(filepath)
+        df = read_parquet_safe(filepath, DATASET_REQUIRED_COLUMNS)
+        if df.is_empty():
+            logger.warning(f"Dataset file not found at {filepath}")
+            return df
         logger.success(f"Loaded {len(df)} samples from {filepath}")
         return df

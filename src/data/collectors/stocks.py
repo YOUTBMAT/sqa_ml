@@ -35,7 +35,9 @@ class StockCollector(BaseCollector):
             "1wk": "1wk",
             "1mo": "1mo",
         }
-        interval = tf_mapping.get(timeframe, "1d")
+        interval = tf_mapping.get(timeframe)
+        if interval is None:
+            raise ValueError(f"Unsupported stock timeframe {timeframe!r}; use one of {sorted(tf_mapping)}")
 
         def _download() -> pl.DataFrame:
             # yfinance download

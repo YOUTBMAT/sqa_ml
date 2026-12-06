@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import polars as pl
+from src.data.parquet_io import read_parquet_safe, write_parquet_atomic
 from src.utils.logger import logger
 
 
@@ -31,19 +32,18 @@ class FeatureStorage:
         filepath = self._get_filepath(symbol, timeframe)
         logger.info(f"Saving {len(df)} feature rows for {symbol} ({timeframe}) to {filepath}...")
 
-        df.write_parquet(filepath, compression="snappy")
+        write_parquet_atomic(df, filepath, ["timestamp"])
         logger.success(f"Successfully saved features to {filepath}")
         return filepath
 
     def load_features(self, symbol: str, timeframe: str) -> pl.DataFrame:
         """Load feature matrix from Apache Parquet file into Polars DataFrame."""
         filepath = self._get_filepath(symbol, timeframe)
-        if not filepath.exists():
-            logger.warning(f"Feature file not found at {filepath}")
-            return pl.DataFrame()
-
         logger.info(f"Loading features for {symbol} ({timeframe}) from {filepath}...")
-        df = pl.read_parquet(filepath)
+        df = read_parquet_safe(filepath, ["timestamp"])
+        if df.is_empty():
+            logger.warning(f"Feature file not found at {filepath}")
+            return df
         logger.success(f"Successfully loaded {len(df)} rows from {filepath}")
         return df
 
