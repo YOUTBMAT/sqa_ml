@@ -22,6 +22,7 @@ from src.backtest.metrics import PerformanceMetrics
 from src.utils.logger import logger
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+MIN_CALIBRATION_TRADES = 20
 THRESHOLDS = [0.50, 0.52, 0.54, 0.56, 0.58, 0.60, 0.62, 0.65]
 
 
@@ -53,6 +54,44 @@ def evaluate(
         10000.0,
         PerformanceMetrics.span_years(evaluation_timestamps[evaluation_window]),
     )
+
+
+def passes_calibration_gate(metrics: dict) -> bool:
+    """A threshold is eligible only with PF >= 1.0 on at least 20 trades."""
+    return metrics["profit_factor"] >= 1.0 and metrics["total_trades"] >= MIN_CALIBRATION_TRADES
+
+
+def calibration_rejected() -> dict:
+    """Result when no threshold is eligible; the holdout is never scored in this case."""
+    return {
+        "status": "rejected",
+        "reason": "no_profitable_calibration_threshold",
+        "holdout_status": "not_executed",
+    }
+
+
+def holdout_decision(threshold: float, score: float, holdout: dict, cutoff: str) -> dict:
+    """Result after the single holdout evaluation; approved only with positive expectancy."""
+    passed = holdout["profit_factor"] > 1.0 and holdout["total_return_pct"] > 0
+    result = {
+        "status": "approved" if passed else "rejected",
+        "threshold": threshold,
+        "calibration": score,
+        "holdout_status": "executed_passed" if passed else "executed_failed",
+        "holdout": holdout,
+        "cutoff": cutoff,
+    }
+    if not passed:
+        result["reason"] = "holdout_not_positive"
+    return result
+
+
+def write_result(path: str | None, result: dict) -> None:
+    if not path:
+        return
+    result_path = Path(path)
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
 def print_row(label: str, m: dict) -> None:
@@ -123,45 +162,31 @@ def main() -> int:
         )
         print_row(f"{th:.2f}", m)
         score = m["sharpe_ratio"] * 0.5 + min(m["profit_factor"], 3.0) * 0.5
-        if m["profit_factor"] >= 1.0 and m["total_trades"] >= 20 and score > best_score:
+        if passes_calibration_gate(m) and score > best_score:
             best_threshold, best_score = th, score
 
     print("=" * 90)
     if best_threshold is None:
         logger.warning("No threshold reached Profit Factor >= 1 with 20+ trades in the calibration period.")
-        print("\nNo profitable threshold found. Do not trade this model.\n")
-        result = {"status": "rejected", "reason": "no_profitable_calibration_threshold"}
-        if args.result_json:
-            result_path = Path(args.result_json)
-            result_path.parent.mkdir(parents=True, exist_ok=True)
-            result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print("\nNo profitable threshold found. Holdout NOT executed. Do not trade this model.\n")
+        write_result(args.result_json, calibration_rejected())
         return 2 if args.require_positive_holdout else 0
 
     sides = VectorizedBacktester.sides_from_events(bars, df_dataset, p_y1, best_threshold)
     holdout = evaluate(bars, sides, hold_mask, probabilities, bar_ts)
     print(f"\nHOLDOUT (from {cutoff:%Y-%m-%d}, never used for selection):")
     print_row(f"{best_threshold:.2f}", holdout)
-    if holdout["profit_factor"] <= 1.0 or holdout["total_return_pct"] <= 0:
+    result = holdout_decision(best_threshold, best_score, holdout, cutoff.isoformat())
+    status = result["status"]
+    if status == "approved":
+        print(f"\nRecommended threshold: {best_threshold} (holdout PF {holdout['profit_factor']:.2f}, {holdout['total_trades']} trades)\n")
+    else:
         print(
             f"\nThreshold {best_threshold} failed the positive holdout requirement "
             f"(PF {holdout['profit_factor']:.2f}, return {holdout['total_return_pct']:.2f}%). "
-            "Do not trade this model.\n"
+            "Holdout executed and failed. Do not trade this model.\n"
         )
-        status = "rejected"
-    else:
-        print(f"\nRecommended threshold: {best_threshold} (holdout PF {holdout['profit_factor']:.2f}, {holdout['total_trades']} trades)\n")
-        status = "approved" if holdout["total_return_pct"] > 0 else "rejected"
-    result = {
-        "status": status,
-        "threshold": best_threshold,
-        "calibration": best_score,
-        "holdout": holdout,
-        "cutoff": cutoff.isoformat(),
-    }
-    if args.result_json:
-        result_path = Path(args.result_json)
-        result_path.parent.mkdir(parents=True, exist_ok=True)
-        result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    write_result(args.result_json, result)
     if args.require_positive_holdout and status != "approved":
         return 2
     return 0
